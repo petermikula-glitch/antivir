@@ -7,7 +7,7 @@ import re
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from .. import APP_NAME, defender, software_updater, tools, winutil
+from .. import APP_NAME, __version__, defender, software_updater, tools, winutil
 from ..config import user_rules_dir
 from .common import FONT, GRAY, GREEN, ORANGE, RED, Page, make_tree
 
@@ -183,37 +183,71 @@ class ToolsPage(Page):
 class UpdatePage(Page):
     title = "Aktualizace"
     subtitle = ("Databáze virů (MalwareBazaar) a seznamy nebezpečných adres (Feodo Tracker, ThreatFox, URLhaus) "
-                "z projektu abuse.ch. Rychlá aktualizace stáhne novinky z posledních 48 hodin, úplná celou "
-                "databázi virů (stovky MB).")
+                "z projektu abuse.ch a nové verze samotného programu z GitHubu.")
 
     def __init__(self, parent, app):
         super().__init__(parent, app)
-        self.info = ttk.Label(self, text="", font=(FONT, 10), justify="left")
+        nb = ttk.Notebook(self)
+        nb.pack(fill="both", expand=True, pady=(4, 0))
+        db = ttk.Frame(nb, padding=12)
+        nb.add(db, text="Databáze virů")
+        ap = ttk.Frame(nb, padding=12)
+        nb.add(ap, text="Aktualizace programu")
+        self.info = ttk.Label(db, text="", font=(FONT, 10), justify="left")
         self.info.pack(anchor="w")
-        row = ttk.Frame(self)
+        row = ttk.Frame(db)
         row.pack(anchor="w", pady=10)
         self.btn = ttk.Button(row, text="Aktualizovat", style="Big.TButton", command=lambda: app.update_all())
         self.btn.pack(side="left")
         self.full_btn = ttk.Button(row, text="Úplná aktualizace", style="Big.TButton",
                                    command=lambda: app.update_all(full=True))
         self.full_btn.pack(side="left", padx=6)
-        self.progress = ttk.Label(self, text="", wraplength=820)
+        self.progress = ttk.Label(db, text="", wraplength=780)
         self.progress.pack(anchor="w")
         self.auto_var = tk.BooleanVar(value=bool(app.settings.get("auto_update")))
-        ttk.Checkbutton(self, text="Aktualizovat automaticky (každých 12 hodin)", variable=self.auto_var,
+        ttk.Checkbutton(db, text="Aktualizovat automaticky (každých 12 hodin)", variable=self.auto_var,
                         command=lambda: app.settings.set("auto_update", self.auto_var.get())).pack(anchor="w", pady=8)
-        ttk.Label(self, text="Auth-Key pro abuse.ch (zdarma na auth.abuse.ch, vyžadováno při chybě 401/403):"
+        ttk.Label(db, text="Auth-Key pro abuse.ch (zdarma na auth.abuse.ch, vyžadováno při chybě 401/403):"
                   ).pack(anchor="w", pady=(10, 2))
-        key_row = ttk.Frame(self)
+        key_row = ttk.Frame(db)
         key_row.pack(anchor="w")
         self.key_var = tk.StringVar(value=app.settings.get("abusech_auth_key") or "")
         ttk.Entry(key_row, textvariable=self.key_var, width=60, show="•").pack(side="left")
         ttk.Button(key_row, text="Uložit", command=lambda: app.settings.set(
             "abusech_auth_key", self.key_var.get().strip())).pack(side="left", padx=6)
-        ttk.Separator(self).pack(fill="x", pady=14)
-        self.engines = ttk.Label(self, text="", justify="left")
+        ttk.Separator(db).pack(fill="x", pady=12)
+        self.engines = ttk.Label(db, text="", justify="left")
         self.engines.pack(anchor="w")
-        ttk.Button(self, text="Znovu načíst YARA pravidla", command=self._reload).pack(anchor="w", pady=6)
+        ttk.Button(db, text="Znovu načíst YARA pravidla", command=self._reload).pack(anchor="w", pady=6)
+
+        ttk.Label(ap, text=f"Aktualizace programu (nainstalovaná verze {__version__})",
+                  font=(FONT, 11, "bold")).pack(anchor="w")
+        row = ttk.Frame(ap)
+        row.pack(anchor="w", pady=6)
+        ttk.Button(row, text="Zkontrolovat novou verzi", command=lambda: app.check_app_update(True)).pack(side="left")
+        self.install_btn = ttk.Button(row, text="Nainstalovat", state="disabled",
+                                      command=lambda: app.install_app_update(True))
+        self.install_btn.pack(side="left", padx=6)
+        self.skip_btn = ttk.Button(row, text="Tuto verzi přeskočit", state="disabled", command=self._skip)
+        self.skip_btn.pack(side="left")
+        self.app_status = ttk.Label(ap, text="", wraplength=780)
+        self.app_status.pack(anchor="w")
+        self.app_auto = tk.BooleanVar(value=bool(app.settings.get("app_auto_update")))
+        ttk.Checkbutton(ap, text="Automaticky instalovat nové verze z GitHubu (kontrola každých 12 hodin)",
+                        variable=self.app_auto,
+                        command=lambda: app.settings.set("app_auto_update", self.app_auto.get())).pack(anchor="w",
+                                                                                                    pady=(6, 2))
+        tok_row = ttk.Frame(ap)
+        tok_row.pack(anchor="w", pady=2)
+        ttk.Label(tok_row, text="Token GitHubu (jen pro soukromý repozitář):").pack(side="left")
+        self.token_var = tk.StringVar(value="••••••••" if app.settings.get("github_token") else "")
+        ttk.Entry(tok_row, textvariable=self.token_var, width=36, show="•").pack(side="left", padx=6)
+        ttk.Button(tok_row, text="Uložit", command=self._save_token).pack(side="left")
+        ttk.Label(ap, style="Sub.TLabel", wraplength=780, text=(
+            f"Zdroj: github.com/{app.settings.get('update_repo')} (vydání „Releases“). Instalátor se před spuštěním "
+            "ověří kontrolním součtem SHA-256. Token vytvořte na GitHubu (Settings → Developer settings → "
+            "Fine-grained tokens) jen s oprávněním Contents: Read-only pro tento repozitář; ukládá se "
+            "zašifrovaně.")).pack(anchor="w")
 
     def on_show(self):
         self.refresh()
@@ -238,6 +272,32 @@ class UpdatePage(Page):
 
     def set_progress(self, text: str) -> None:
         self.progress.configure(text=text)
+
+    def set_app_status(self, text: str, info=None, error: bool = False) -> None:
+        color = RED if error else (ORANGE if info is not None else "")
+        if info is not None:
+            notes = (info.notes or "").strip().splitlines()
+            if notes:
+                text += "\nNovinky: " + " ".join(n.strip("-* ") for n in notes[:4])[:300]
+        self.app_status.configure(text=text, foreground=color)
+        pending = self.app.pending_update is not None
+        self.install_btn.configure(state="normal" if pending else "disabled")
+        self.skip_btn.configure(state="normal" if pending else "disabled")
+
+    def _skip(self) -> None:
+        info = self.app.pending_update
+        if info is not None:
+            self.app.settings.set("skipped_version", info.version_text)
+            self.app.pending_update = None
+            self.set_app_status(f"Verze {info.version_text} bude při automatické kontrole přeskočena.")
+
+    def _save_token(self) -> None:
+        value = self.token_var.get().strip()
+        if value == "••••••••":
+            return
+        self.app.settings.set("github_token", winutil.protect_secret(value) if value else "")
+        self.token_var.set("••••••••" if value else "")
+        messagebox.showinfo(APP_NAME, "Token uložen." if value else "Token odstraněn.")
 
     def _reload(self):
         self.app.engine.reload_rules()

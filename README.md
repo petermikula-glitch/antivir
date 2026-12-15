@@ -28,11 +28,33 @@ Jednoduchý antivirový program pro Windows s grafickým rozhraním v češtině
 | **Microsoft Defender** | Programy nalezené souborovým štítem ověří i Defenderem (druhý názor). |
 | **Archivy ZIP** | Kontroluje i soubory uvnitř ZIP archivů. |
 
+### Microsoft Defender
+
+| Funkce | Popis |
+|---|---|
+| **Zpřísnění jedním kliknutím** | Úroveň **Doporučená**: blokování nechtěných programů (PUA), síťová ochrana, vysoká cloudová ochrana a 13 pravidel ASR (makra Office, zamaskované skripty, krádež hesel z LSASS, nepodepsané programy z USB, zneužití ovladačů…). Úroveň **Maximální** navíc zapne chráněné složky, velmi vysokou cloudovou ochranu a blokování neznámých programů. Původní nastavení se uloží a jde vrátit. |
+| **Pravidla ASR** | Každé pravidlo lze přepnout na Blokovat / Varovat / Jen zaznamenat / Vypnuto; zablokovaný legitimní program lze povolit. |
+| **Skeny a historie** | Rychlý, úplný a offline sken Defenderem, aktualizace Defenderu, historie všech jeho detekcí. |
+
+### Čištění PC
+
+| Funkce | Popis |
+|---|---|
+| **Nepotřebné soubory** | Dočasné soubory, mezipaměť prohlížečů (Chrome, Edge, Brave, Vivaldi, Opera, Firefox) a aplikací, náhledy, výpisy chyb, shadery, stažené aktualizace Windows, Optimalizace doručení, Koš. Nejdřív analýza, pak čištění po potvrzení. |
+| **Soukromí** | Historie prohlížení a cookies (záložky a uložená hesla zůstanou) – jen na vyžádání. |
+| **Velké a duplicitní soubory** | Najde největší soubory a stejné soubory podle obsahu; maže se do Koše. |
+| **Odinstalace programů** | Seznam nainstalovaných programů se zvýrazněním známých nechtěných programů (adware, „optimalizátory“). |
+| **Nefunkční zástupci a stav disků** | Zástupci na neexistující programy; zdraví disků (S.M.A.R.T.) a volné místo. |
+| **Automatická údržba** | Volitelně jednou týdně vyčistí vybrané kategorie. |
+
+Záměrně chybí „čistič registru“ a „aktualizace ovladačů“ – Microsoft i nezávislé testy je považují
+za zbytečné až rizikové.
+
 ### Kontroly a nástroje
 
 | Funkce | Popis |
 |---|---|
-| **Inteligentní kontrola** | Jedním kliknutím: soubory, běžící procesy, programy po spuštění, zabezpečení Windows a zastaralé aplikace. |
+| **Inteligentní kontrola** | Jedním kliknutím: soubory, běžící procesy, programy po spuštění, zabezpečení Windows, zastaralé aplikace a nepotřebné soubory. |
 | **Kontrola zabezpečení** | Antivirus, firewall, aktualizace Windows a Defenderu, ochrana před falšováním, blokování nežádoucích aplikací, řízený přístup ke složkám, UAC, vzdálená plocha, SMBv1, zabezpečení Wi-Fi – s tlačítkem **Opravit**. |
 | **Procesy a spouštění** | Seznam běžících procesů a programů spouštěných se systémem (registr, složka Po spuštění, naplánované úlohy) s kontrolou a digitálním podpisem. Programy lze ukončit, dát do karantény nebo vypnout jejich automatické spuštění. |
 | **Aktualizace aplikací** | Najde zastaralé programy a aktualizuje je přes Správce balíčků Windows (winget). |
@@ -41,6 +63,8 @@ Jednoduchý antivirový program pro Windows s grafickým rozhraním v češtině
 | **Plánované skenování** | Denně nebo týdně v nastavený čas. |
 | **Režim nerušit** | Při hrách, filmech a prezentacích na celou obrazovku nezobrazuje běžná oznámení. |
 | **Karanténa** | Zakódované soubory, které nejdou spustit; lze je obnovit nebo smazat. |
+| **Historie událostí** | Všechny zásahy štítů, výsledky čištění a varování se ukládají a zůstávají i po restartu. |
+| **Automatické aktualizace programu** | Každých 12 hodin zkontroluje nové vydání na GitHubu, ověří instalátor kontrolním součtem SHA-256, tiše ho nainstaluje a Antivir znovu spustí. |
 
 ## Instalace
 
@@ -56,7 +80,23 @@ Jednoduchý antivirový program pro Windows s grafickým rozhraním v češtině
 5. Po prvním spuštění otevřete záložku **Aktualizace** a klikněte na **Úplná aktualizace**,
    aby se stáhla celá databáze signatur (jednorázově, několik minut).
 
-Existuje i přenosná verze `Antivir-portable-*.zip` – stačí rozbalit a spustit `Antivir.exe`.
+Existuje i přenosná verze `Antivir-portable-*.zip` – stačí rozbalit a spustit `Antivir.exe`
+(ta se automaticky neaktualizuje, jen upozorní na novou verzi).
+
+### Automatické aktualizace programu
+
+Nainstalovaný Antivir si sám stahuje nové verze ze záložky **Releases** tohoto repozitáře
+(Aktualizace → Aktualizace programu). Repozitář je **soukromý**, proto je potřeba jednou zadat
+token GitHubu:
+
+1. GitHub → **Settings → Developer settings → Personal access tokens → Fine-grained tokens →
+   Generate new token**.
+2. **Repository access**: Only select repositories → `antivir`; **Permissions → Contents: Read-only**
+   (nic dalšího). Platnost nastavte třeba na rok.
+3. Token vložte v Antiviru do pole **Token GitHubu** a klikněte na **Uložit** (uloží se zašifrovaně
+   pomocí Windows DPAPI a posílá se jen na api.github.com).
+
+Kdyby byl repozitář veřejný, token není potřeba.
 
 ### Auth-Key pro abuse.ch
 
@@ -98,7 +138,10 @@ python -m antivir quarantine list
 Sestavení instalátoru probíhá automaticky přes GitHub Actions (`.github/workflows/build.yml`):
 PyInstaller vytvoří `Antivir.exe`, Inno Setup z něj udělá instalátor. Novou verzi vydáte na
 GitHubu v **Releases → Draft a new release** (nový tag např. `v1.0.0`) → **Publish release**;
-workflow pak instalátor sestaví a sám ho k vydání přiloží (trvá asi 5 minut).
+workflow pak instalátor sestaví a sám ho k vydání přiloží i s kontrolními součty `.sha256`
+(trvá asi 5 minut). Tag musí odpovídat `__version__` v `antivir/__init__.py` (např. `v1.2.0`),
+jinak sestavení vydání selže – tím se brání tomu, aby se uživatelům nabízela špatná verze.
+Nainstalované kopie si novou verzi do 12 hodin stáhnou samy.
 
 ### Struktura
 
@@ -110,6 +153,10 @@ antivir/
   heuristics.py   heuristická pravidla
   yara_engine.py  YARA pravidla (rules/default.yar)
   defender.py     volání Microsoft Defenderu
+  defender_ctl.py zpřísnění Defenderu (ASR, síťová ochrana, cloud), skeny, historie detekcí
+  cleaner.py      čištění PC, velké/duplicitní soubory, odinstalace, zástupci, stav disků
+  selfupdate.py   automatické aktualizace programu z GitHub Releases
+  history.py      trvalá historie událostí
   realtime.py     souborový štít (watchdog)
   ransomware.py   ochrana proti ransomwaru (návnady, detekce šifrování, pozastavení procesu)
   netshield.py    síťový štít (Feodo Tracker, ThreatFox, URLhaus)

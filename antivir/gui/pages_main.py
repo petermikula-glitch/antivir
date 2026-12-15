@@ -8,7 +8,7 @@ import time
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from .. import APP_NAME, autoruns, processes, security_check, software_updater, winutil
+from .. import APP_NAME, autoruns, cleaner, processes, security_check, software_updater, winutil
 from ..config import full_scan_targets, quick_scan_targets
 from ..scanner import VERDICT_LABELS, ScanResult, ScanSummary
 from .common import CARD, FONT, GRAY, GREEN, RED, Page, make_tree
@@ -58,7 +58,7 @@ class OverviewPage(Page):
                                      "procesy, programy po spuštění, nastavení zabezpečení Windows a zastaralé "
                                      "aplikace.", style="Sub.TLabel", wraplength=820)
         self.smart_label.pack(anchor="w")
-        self.smart_progress = ttk.Progressbar(self.smart_frame, mode="determinate", maximum=5)
+        self.smart_progress = ttk.Progressbar(self.smart_frame, mode="determinate", maximum=6)
         self.smart_tree = make_tree(self.smart_frame, [("area", "Oblast", 260), ("result", "Výsledek", 560)],
                                     height=5, selectmode="browse")
         self.smart_tree.master.pack_forget()
@@ -198,7 +198,15 @@ class OverviewPage(Page):
             if updates is not None:
                 row("Zastaralé aplikace", f"{len(updates)} aplikací lze aktualizovat",
                     "warn" if updates else "ok", "tools")
-            step(5, "Inteligentní kontrola dokončena. Dvojklikem na řádek zobrazíte podrobnosti.")
+            step(5, "Hledám nepotřebné soubory…")
+            try:
+                cats = [c for c in cleaner.categories() if c.default and not c.admin and not c.special]
+                junk = sum(r.size for r in cleaner.analyze(cats, cancel=self._smart_cancel))
+                row("Nepotřebné soubory", f"lze uvolnit {cleaner.human_size(junk)}",
+                    "warn" if junk > 500 * 1024 * 1024 else "ok", "cleaner")
+            except Exception as exc:
+                log.debug("Analýza nepotřebných souborů selhala: %s", exc)
+            step(6, "Inteligentní kontrola dokončena. Dvojklikem na řádek zobrazíte podrobnosti.")
             return n + len(bad) + len(threats), len(problems)
 
         def done(result):

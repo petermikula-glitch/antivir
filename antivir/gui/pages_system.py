@@ -81,6 +81,9 @@ class SecurityPage(Page):
             self.app.show_page("tools")
             self.app.pages["tools"].nb.select(0)
             return
+        if c.id == "hardening":
+            self.app.show_page("defender")
+            return
         self.fix_btn.configure(state="disabled")
         self.status.configure(text=f"Opravuji: {c.title}… (Windows se může zeptat na oprávnění správce)")
 

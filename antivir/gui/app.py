@@ -11,9 +11,10 @@ import tkinter as tk
 from collections import deque
 from tkinter import messagebox, ttk
 
-from .. import APP_NAME, __version__, processes, winutil
+from .. import APP_NAME, __version__, processes, selfupdate, winutil
 from ..config import IS_WINDOWS, quick_scan_targets
 from ..engine import Engine, setup_logging
+from ..history import EventHistory
 from ..netshield import NetAlert, block_ip_firewall
 from ..ransomware import RansomwareAlert, kill, resume
 from ..realtime import RealtimeEvent
@@ -23,6 +24,7 @@ from .common import FONT, GREEN, ORANGE, RED, SIDEBAR, SIDEBAR_ACTIVE, SIDEBAR_F
 log = logging.getLogger(__name__)
 
 AUTO_UPDATE_HOURS = 12
+
 
 
 class _UiLogHandler(logging.Handler):
@@ -40,6 +42,8 @@ class _UiLogHandler(logging.Handler):
 
 class App:
     def __init__(self, root: tk.Tk, engine: Engine, minimized: bool = False):
+        from .pages_cleaner import CleanerPage
+        from .pages_defender import DefenderPage
         from .pages_main import OverviewPage, QuarantinePage, ScanPage
         from .pages_protection import ProtectionPage
         from .pages_system import SecurityPage, SystemPage
@@ -54,6 +58,13 @@ class App:
         self._tray_hint_shown = False
         self._updating = False
         self.events: deque = deque(maxlen=500)
+        self.history = EventHistory()
+        tag_of = {"warn": "suspicious"}
+        for ev in reversed(self.history.recent(500)):
+            self.events.append((time.strftime("%d.%m. %H:%M:%S", time.localtime(ev.time)), ev.source, ev.obj,
+                                ev.action, ev.text, tag_of.get(ev.level, ev.level)))
+        self.pending_update: selfupdate.ReleaseInfo | None = None
+        self._app_updating = False
         self.usb = UsbGuard(lambda drive: self.post(self._on_new_drive, drive))
 
         root.title(f"{APP_NAME} {__version__}")
@@ -97,8 +108,10 @@ class App:
             ("overview", "Přehled", OverviewPage),
             ("scan", "Skenování", ScanPage),
             ("protection", "Ochrana", ProtectionPage),
+            ("defender", "Microsoft Defender", DefenderPage),
             ("security", "Kontrola zabezpečení", SecurityPage),
             ("system", "Procesy a spouštění", SystemPage),
+            ("cleaner", "Čištění PC", CleanerPage),
             ("quarantine", "Karanténa", QuarantinePage),
             ("tools", "Nástroje", ToolsPage),
             ("update", "Aktualizace", UpdatePage),
@@ -110,7 +123,7 @@ class App:
         for key, label, cls in page_defs:
             self.pages[key] = cls(self.content, self)
             nav = tk.Label(self.sidebar, text="   " + label, bg=SIDEBAR, fg=SIDEBAR_FG, anchor="w",
-                           font=(FONT, 11), padx=12, pady=9, cursor="hand2")
+                           font=(FONT, 11), padx=12, pady=7, cursor="hand2")
             nav.pack(fill="x")
             nav.bind("<Button-1>", lambda e, k=key: self.show_page(k))
             nav.bind("<Enter>", lambda e, k=key: self._hover(k, True))
@@ -129,6 +142,7 @@ class App:
             root.withdraw()
         root.after(5000, self._maybe_auto_update)
         root.after(20000, self._scheduler_tick)
+        root.after(30000, self._maybe_app_update)
 
     # ---------------------------------------------------------------- vlákna
     def post(self, fn, *args) -> None:
@@ -274,13 +288,21 @@ class App:
         self._update_tray_icon(color)
 
     # -------------------------------------------------------------- události
-    def add_event(self, shield: str, obj: str, action: str, detail: str, tag: str = "malware") -> None:
+    def add_event(self, shield: str, obj: str, action: str, detail: str, tag: str = "malware",
+                  count: bool = True) -> None:
         ev = (time.strftime("%d.%m. %H:%M:%S"), shield, obj, action, detail, tag)
         self.events.appendleft(ev)
+        self.history.add(tag, shield, detail, obj, action)
         self.pages["protection"].add_event(ev)
-        if tag == "malware":
+        if tag == "malware" and count:
             self.settings.increment("stats_blocked")
         self.pages["overview"].refresh()
+
+    def add_history(self, level: str, source: str, text: str) -> None:
+        """Záznam do historie událostí (level: threat / warn / info); nezapočítává se do statistiky."""
+        tag = {"threat": "malware", "warn": "suspicious"}.get(level, "info")
+        action = {"threat": "Varování", "warn": "Upozornění"}.get(level, "Informace")
+        self.add_event(source, "", action, text, tag, count=False)
 
     def notify(self, title: str, message: str, important: bool = False) -> None:
         if not important and self.settings.get("dnd_mode") and winutil.user_is_busy():
@@ -394,6 +416,12 @@ class App:
             s.set("last_scheduled_scan", time.time())
             log.info("Spouštím plánovaný sken")
             self.pages["scan"].start_scan(quick_scan_targets(), "Plánovaný sken", show=False)
+        last_m = s.get("last_maintenance") or 0
+        if s.get("maintenance_enabled") and time.time() - float(last_m) > 7 * 86400 \
+                and not self.pages["scan"].is_scanning and not winutil.user_is_busy():
+            s.set("last_maintenance", time.time())
+            log.info("Spouštím automatickou údržbu (čištění)")
+            self.pages["cleaner"].run_maintenance()
         self.root.after(60000, self._scheduler_tick)
 
     def _maybe_auto_update(self) -> None:
@@ -417,7 +445,7 @@ class App:
         self._updating = True
         page = self.pages["update"]
         page.set_busy(True)
-        from ..updater import update_network_lists, update_signatures
+        from ..updater import short_error, update_network_lists, update_signatures
 
         key = self.settings.get("abusech_auth_key")
 
@@ -430,12 +458,12 @@ class App:
                 added = update_signatures(self.engine.sigdb, full=full, auth_key=key, progress=progress)
                 messages.append(f"přidáno {added} signatur virů")
             except Exception as exc:
-                errors.append(f"signatury: {exc}")
+                errors.append(f"signatury: {short_error(exc)}")
             try:
                 n = update_network_lists(self.engine.blocklist, auth_key=key, progress=progress)
                 messages.append(f"{n} nebezpečných adres pro síťový štít")
             except Exception as exc:
-                errors.append(f"síťové seznamy: {exc}")
+                errors.append(f"síťové seznamy: {short_error(exc)}")
             return messages, errors
 
         def done(result):
@@ -456,6 +484,94 @@ class App:
 
         self.run_bg(work, done)
 
+    # ------------------------------------------------- aktualizace programu
+    def github_token(self) -> str:
+        return winutil.unprotect_secret(self.settings.get("github_token") or "")
+
+    def _maybe_app_update(self) -> None:
+        if self._closing:
+            return
+        if self.settings.get("app_auto_update") and selfupdate.check_due(self.settings.get("last_app_check")):
+            self.check_app_update(manual=False)
+        self.root.after(60 * 60 * 1000, self._maybe_app_update)
+
+    def check_app_update(self, manual: bool = True) -> None:
+        if self._app_updating:
+            return
+        self._app_updating = True
+        page = self.pages["update"]
+        page.set_app_status("Hledám novou verzi programu…")
+        s = self.settings
+        repo, token, pre = s.get("update_repo"), self.github_token(), bool(s.get("app_update_prerelease"))
+
+        def done(info):
+            self._app_updating = False
+            s.set("last_app_check", time.time())
+            skipped = "" if manual else (s.get("skipped_version") or "")
+            if not selfupdate.is_newer(info, skipped):
+                self.pending_update = None
+                page.set_app_status(f"Používáte nejnovější verzi {__version__}." if info or manual else "")
+                return
+            self.pending_update = info
+            page.set_app_status(f"K dispozici je nová verze {info.version_text}.", info)
+            if not manual and selfupdate.is_installed_copy():
+                if self.pages["scan"].is_scanning:
+                    log.info("Aktualizace programu odložena – probíhá skenování")
+                    s.set("last_app_check", time.time() - selfupdate.CHECK_INTERVAL + 1800)
+                    return
+                self.install_app_update(confirm=False)
+            elif not manual:
+                self.notify("Nová verze Antiviru", f"Je k dispozici verze {info.version_text}. "
+                            "Nainstalujete ji v sekci Aktualizace.")
+
+        def error(exc):
+            self._app_updating = False
+            s.set("last_app_check", time.time())
+            page.set_app_status(f"Kontrola se nezdařila: {exc}", error=True)
+            if manual:
+                messagebox.showerror(APP_NAME, str(exc))
+
+        self.run_bg(lambda: selfupdate.latest_release(repo, token, pre), done, error)
+
+    def install_app_update(self, confirm: bool = True) -> None:
+        info = self.pending_update
+        if info is None or self._app_updating:
+            return
+        if not selfupdate.is_installed_copy():
+            if messagebox.askyesno(APP_NAME, "Tato kopie Antiviru není nainstalovaná (přenosná verze nebo "
+                                   "zdrojové kódy), proto ji nelze aktualizovat automaticky.\n\n"
+                                   "Otevřít stránku s novou verzí?"):
+                winutil.open_uri(info.url)
+            return
+        if confirm and not messagebox.askyesno(APP_NAME, f"Nainstalovat Antivir {info.version_text}?\n\n"
+                                               "Program se na chvíli ukončí a po instalaci se sám znovu spustí."):
+            return
+        self._app_updating = True
+        page = self.pages["update"]
+
+        def progress(msg):
+            self.post(page.set_app_status, msg)
+
+        def done(path):
+            self._app_updating = False
+            self.add_history("info", "Aktualizace", f"Instaluji Antivir {info.version_text}")
+            try:
+                selfupdate.launch_installer(path)
+            except Exception as exc:
+                page.set_app_status(f"Instalaci nelze spustit: {exc}", error=True)
+                return
+            self.notify(APP_NAME, f"Instaluji verzi {info.version_text} – Antivir se za chvíli znovu spustí.", True)
+            self.root.after(1500, self.quit)
+
+        def error(exc):
+            self._app_updating = False
+            page.set_app_status(f"Aktualizace selhala: {exc}", error=True)
+            self.add_history("warn", "Aktualizace", f"Aktualizace programu selhala: {exc}")
+            if confirm:
+                messagebox.showerror(APP_NAME, str(exc))
+
+        self.run_bg(lambda: selfupdate.download(info, self.github_token(), progress), done, error)
+
     # ------------------------------------------------------- oznamovací oblast
     def _start_tray(self) -> None:
         try:
@@ -468,6 +584,8 @@ class App:
             pystray.MenuItem("Inteligentní kontrola", lambda *_: self.post(self.smart_scan)),
             pystray.MenuItem("Rychlý sken", lambda *_: self.post(self.pages["scan"].quick_scan)),
             pystray.MenuItem("Aktualizovat", lambda *_: self.post(self.update_all)),
+            pystray.MenuItem("Vyčistit PC", lambda *_: self.post(lambda: (self.show_window(),
+                                                                          self.show_page("cleaner")))),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Ukončit", lambda *_: self.post(self.quit)),
         )

@@ -161,6 +161,19 @@ DEFAULTS: dict = {
     "scheduled_day": 6,  # 0 = pondělí … 6 = neděle
     "scheduled_time": "12:00",
     "last_scheduled_scan": None,
+    # Aktualizace aplikace z GitHub Releases
+    "app_auto_update": True,
+    "update_repo": "petermikula-glitch/antivir",
+    "github_token": "",  # šifrováno přes DPAPI; nutné jen pro soukromý repozitář
+    "app_update_prerelease": False,
+    "last_app_check": None,
+    "skipped_version": "",
+    # Čištění PC
+    "maintenance_enabled": False,
+    "maintenance_categories": [],
+    "last_maintenance": None,
+    "last_cleaned_bytes": 0,
+    "disk_warn_percent": 10,
     # Ostatní
     "dnd_mode": True,
     "shred_passes": 1,

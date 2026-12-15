@@ -135,7 +135,9 @@ class Blocklist:
                     download(url, dest)
                     lines = dest.read_text(encoding="utf-8", errors="ignore").splitlines()
                 except Exception as exc:
-                    errors.append(f"{kind}: {exc}")
+                    from .updater import short_error
+
+                    errors.append((kind, short_error(exc)))
                     continue
                 if kind == "feodo":
                     ips.update(parse_ip_list(lines, "řídicí server botnetu [Feodo Tracker]"))
@@ -145,7 +147,10 @@ class Blocklist:
                 else:
                     domains.update(parse_hostfile(lines))
         if not ips and not domains:
-            raise RuntimeError("; ".join(errors) or "žádná data")
+            msgs = {m for _, m in errors}
+            if len(msgs) == 1:
+                raise RuntimeError(f"{', '.join(k for k, _ in errors)}: {msgs.pop()}")
+            raise RuntimeError("; ".join(f"{k}: {m}" for k, m in errors) or "žádná data")
         if ips:
             self.ips = ips
         if domains:
@@ -153,7 +158,7 @@ class Blocklist:
         self.updated = time.strftime("%Y-%m-%d %H:%M:%S")
         self.save()
         if errors:
-            log.warning("Některé síťové seznamy se nepodařilo stáhnout: %s", "; ".join(errors))
+            log.warning("Některé síťové seznamy se nepodařilo stáhnout: %s", "; ".join(f"{k}: {m}" for k, m in errors))
         return len(self.ips) + len(self.domains)
 
 

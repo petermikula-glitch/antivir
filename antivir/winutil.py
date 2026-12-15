@@ -137,6 +137,51 @@ def run_elevated_powershell(script: str, timeout: int = 300) -> bool:
     return rc == 0
 
 
+# ------------------------------------------------------------------- DPAPI
+def protect_secret(text: str) -> str:
+    """Zašifruje text pro aktuálního uživatele Windows (DPAPI). Jinde vrací text beze změny."""
+    if not text or not IS_WINDOWS:
+        return text
+    import base64
+
+    out = _dpapi(text.encode("utf-8"), protect=True)
+    return "dpapi:" + base64.b64encode(out).decode("ascii") if out is not None else text
+
+
+def unprotect_secret(value: str) -> str:
+    if not value or not value.startswith("dpapi:"):
+        return value or ""
+    if not IS_WINDOWS:
+        return ""
+    import base64
+
+    try:
+        out = _dpapi(base64.b64decode(value[6:]), protect=False)
+    except ValueError:
+        return ""
+    return out.decode("utf-8", "replace") if out is not None else ""
+
+
+def _dpapi(data: bytes, protect: bool) -> bytes | None:
+    import ctypes
+    from ctypes import wintypes
+
+    class BLOB(ctypes.Structure):
+        _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+    buf = ctypes.create_string_buffer(data, len(data))
+    blob_in = BLOB(len(data), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+    blob_out = BLOB()
+    fn = ctypes.windll.crypt32.CryptProtectData if protect else ctypes.windll.crypt32.CryptUnprotectData
+    ok = fn(ctypes.byref(blob_in), None, None, None, None, 0x1, ctypes.byref(blob_out))  # UI_FORBIDDEN
+    if not ok:
+        return None
+    try:
+        return ctypes.string_at(blob_out.pbData, blob_out.cbData)
+    finally:
+        ctypes.windll.kernel32.LocalFree(blob_out.pbData)
+
+
 # ------------------------------------------------------------ digitální podpis
 def get_signatures(paths: list[str]) -> dict[str, tuple[str, str]]:
     """Vrací {cesta: (stav, vydavatel)} – stav 'Valid', 'NotSigned', 'HashMismatch'…"""

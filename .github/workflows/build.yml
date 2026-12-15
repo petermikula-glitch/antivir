@@ -15,11 +15,21 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
+          python-version: "3.13"
+
+      - name: Kontrola verze vydání
+        if: github.event_name == 'release'
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: >
+          python -c "import os, sys, antivir; v = 'v' + antivir.__version__;
+          ok = os.environ['TAG'] == v;
+          print('Release tag', os.environ['TAG'], 'matches' if ok else 'DOES NOT MATCH app version', v);
+          sys.exit(0 if ok else 1)"
 
       - name: Instalace závislostí
         run: |
@@ -60,19 +70,25 @@ jobs:
           & $iscc "/DMyAppVersion=$version" installer\antivir.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC selhal" }
           Compress-Archive -Path dist\Antivir\* -DestinationPath "dist\Antivir-portable-$version.zip"
+          Get-ChildItem dist\Antivir-Setup-*.exe, dist\Antivir-portable-*.zip | ForEach-Object {
+            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+            Set-Content -Path "$($_.FullName).sha256" -Value "$hash *$($_.Name)" -Encoding ascii -NoNewline
+          }
 
       - name: Uložení výsledků
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Antivir-Windows
           path: |
             dist/Antivir-Setup-*.exe
             dist/Antivir-portable-*.zip
+            dist/*.sha256
 
       - name: Přiložení souborů k vydání
         if: github.event_name == 'release'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: |
             dist/Antivir-Setup-*.exe
             dist/Antivir-portable-*.zip
+            dist/*.sha256

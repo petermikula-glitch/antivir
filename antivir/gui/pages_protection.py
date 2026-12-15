@@ -85,7 +85,11 @@ class ProtectionPage(Page):
         # ---------------------------------------------------------- události
         tab = ttk.Frame(nb, padding=14)
         nb.add(tab, text="Události")
-        self.events = make_tree(tab, [("time", "Čas", 110), ("shield", "Štít", 120), ("obj", "Objekt", 330),
+        bar = ttk.Frame(tab)
+        bar.pack(fill="x")
+        ttk.Label(bar, style="Sub.TLabel", text="Historie se ukládá a zůstává i po restartu počítače.").pack(side="left")
+        ttk.Button(bar, text="Vymazat historii", command=self._clear_history).pack(side="right")
+        self.events = make_tree(tab, [("time", "Čas", 110), ("shield", "Štít", 120), ("obj", "Objekt", 260),
                                       ("action", "Akce", 110), ("detail", "Podrobnosti", 330)])
         for ev in list(app.events):
             self.add_event(ev, top=False)
@@ -113,6 +117,12 @@ class ProtectionPage(Page):
     def add_event(self, ev, top: bool = True) -> None:
         t, shield, obj, action, detail, tag = ev
         self.events.insert("", 0 if top else "end", values=(t, shield, obj, action, detail), tags=(tag,))
+
+    def _clear_history(self) -> None:
+        if messagebox.askyesno(APP_NAME, "Smazat celou historii událostí?"):
+            self.app.history.clear()
+            self.app.events.clear()
+            self.events.delete(*self.events.get_children())
 
     # -------------------------------------------------------------- změny
     def _set_watch(self, folders):

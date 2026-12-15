@@ -34,7 +34,9 @@ try { $s = Get-MpComputerStatus -ErrorAction Stop
       $r.mp = @{ rtp = [bool]$s.RealTimeProtectionEnabled; am = [bool]$s.AMServiceEnabled;
                  age = [int]$s.AntivirusSignatureAge; tamper = [bool]$s.IsTamperProtected } } catch {}
 try { $p = Get-MpPreference -ErrorAction Stop
-      $r.cfa = [int]$p.EnableControlledFolderAccess; $r.pua = [int]$p.PUAProtection } catch {}
+      $r.cfa = [int]$p.EnableControlledFolderAccess; $r.pua = [int]$p.PUAProtection
+      $r.np = [int]$p.EnableNetworkProtection
+      $r.asr_on = @($p.AttackSurfaceReductionRules_Actions | Where-Object { $_ -eq 1 }).Count } catch {}
 try { $r.fw = @(Get-NetFirewallProfile -ErrorAction Stop |
       ForEach-Object { @{ name = [string]$_.Name; enabled = ([string]$_.Enabled -eq 'True') } }) } catch {}
 try { $d = (New-Object -ComObject Microsoft.Update.AutoUpdate).Results.LastInstallationSuccessDate
@@ -178,6 +180,15 @@ def evaluate(data: dict) -> list[Check]:
         elif pua is not None:
             checks.append(Check("pua", "Blokování nežádoucích aplikací", WARN,
                                 "Vypnuto – adware a nechtěné „přibalené“ programy nejsou blokovány.", "Zapnout"))
+        np, asr_on = data.get("np"), data.get("asr_on")
+        if np is not None and asr_on is not None:
+            if np == 1 and asr_on >= 10:
+                checks.append(Check("hardening", "Zpřísnění Defenderu", OK,
+                                    f"Síťová ochrana zapnuta, aktivních pravidel ASR: {asr_on}."))
+            else:
+                checks.append(Check("hardening", "Zpřísnění Defenderu", WARN,
+                                    "Síťová ochrana nebo pravidla ASR (blokují makra Office, škodlivé skripty, "
+                                    "krádež hesel) nejsou zapnuté.", "Nastavit"))
 
     # Firewall
     fw = _as_list(data.get("fw"))

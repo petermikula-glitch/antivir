@@ -8,6 +8,7 @@ import logging
 import re
 import tempfile
 import time
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -23,6 +24,18 @@ FULL_URL = "https://bazaar.abuse.ch/export/csv/full/"
 HEX64 = re.compile(r"^[0-9a-fA-F]{64}$")
 
 ProgressFn = Callable[[str], None]
+
+
+def short_error(exc: Exception) -> str:
+    """Stručný popis síťové chyby pro uživatele."""
+    if isinstance(exc, urllib.error.HTTPError):
+        return f"HTTP {exc.code}"
+    if isinstance(exc, urllib.error.URLError):
+        reason = str(exc.reason)
+        if "403" in reason:
+            return "přístup odmítnut (403)"
+        return "server nedostupný – " + reason[:80]
+    return str(exc)[:160]
 
 
 def _download(url: str, dest: Path, auth_key: str = "", progress: ProgressFn | None = None) -> None:
