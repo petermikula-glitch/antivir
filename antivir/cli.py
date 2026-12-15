@@ -81,6 +81,13 @@ def cmd_quarantine(args) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Konzole ve Windows nemusí umět češtinu – neznámé znaky nahradíme.
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(errors="replace")
+            except (ValueError, OSError):
+                pass
     parser = argparse.ArgumentParser(prog="antivir", description="Antivir – antivirový skener")
     parser.add_argument("--version", action="version", version=__version__)
     parser.add_argument("--minimized", action="store_true", help="spustit skryté v oznamovací oblasti")

