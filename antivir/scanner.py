@@ -13,8 +13,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable, Iterator
 
-from . import defender
-from .config import Settings, quarantine_dir
+from . import __version__, defender
+from .config import IS_WINDOWS, Settings, quarantine_dir
 from .heuristics import (
     EXECUTABLE_EXT,
     MALWARE,
@@ -40,6 +40,8 @@ VERDICT_LABELS = {
     SKIPPED: "Přeskočen",
 }
 MAX_ARCHIVE_MEMBERS = 2000
+TRUSTED_SIGNERS = ("Microsoft Windows", "Microsoft Corporation", "Microsoft Windows Publisher",
+                   "Microsoft Windows Hardware Compatibility Publisher")
 
 
 @dataclass
@@ -66,6 +68,7 @@ class ScanSummary:
     files_scanned: int = 0
     threats: list[ScanResult] = field(default_factory=list)
     errors: int = 0
+    cached: int = 0
     duration: float = 0.0
     cancelled: bool = False
 
@@ -79,10 +82,38 @@ def _verdict(findings: list[Finding]) -> str:
 
 
 class Scanner:
-    def __init__(self, settings: Settings, sigdb: SignatureDB, yara_engine: YaraEngine | None = None):
+    def __init__(self, settings: Settings, sigdb: SignatureDB, yara_engine: YaraEngine | None = None,
+                 cache=None, signature_checker=None):
         self.settings = settings
         self.sigdb = sigdb
         self.yara = yara_engine
+        self.cache = cache
+        self._signature_checker = signature_checker
+
+    def generation(self) -> str:
+        """Identifikace pravidel a nastavení – při změně se mezipaměť skenování zneplatní."""
+        s = self.settings
+        flags = "".join("1" if s.get(k) else "0" for k in ("use_heuristics", "use_yara", "scan_archives"))
+        yara_fp = getattr(self.yara, "fingerprint", "") if self.yara is not None and self.yara.available else "-"
+        return f"{__version__}|{flags}|{s.get('max_file_size_mb')}|{yara_fp}"
+
+    # ------------------------------------------------- důvěryhodné podpisy
+    def trusted_signature(self, path: str) -> str | None:
+        """Jméno vydavatele, pokud je soubor platně podepsán Microsoftem (jinak None)."""
+        if not self.settings.get("trust_microsoft_signed"):
+            return None
+        checker = self._signature_checker
+        if checker is None:
+            if not IS_WINDOWS:
+                return None
+            from .winutil import get_signatures as checker
+        try:
+            info = checker([path]).get(os.path.normcase(os.path.abspath(path)))
+        except Exception:
+            return None
+        if info and info[0] == "Valid" and any(t.lower() in (info[1] or "").lower() for t in TRUSTED_SIGNERS):
+            return info[1]
+        return None
 
     # ------------------------------------------------------------------ obsah
     def _scan_bytes(self, display_path: str, data: bytes) -> tuple[list[Finding], str]:
@@ -146,7 +177,15 @@ class Scanner:
                 detected, threat = defender.scan_file(path)
                 if detected:
                     findings.append(Finding(MALWARE, "defender", threat or "hrozba"))
-        return ScanResult(path, _verdict(findings), findings, sha256=sha)
+        verdict = _verdict(findings)
+        if verdict == SUSPICIOUS and not any(f.engine == "signatura" for f in findings):
+            # Podezření z heuristiky/YARA u souboru platně podepsaného Microsoftem je téměř jistě omyl.
+            signer = self.trusted_signature(path)
+            if signer:
+                log.info("Podezření u %s zrušeno – platný podpis: %s (%s)", path, signer,
+                         "; ".join(str(f) for f in findings))
+                return ScanResult(path, CLEAN, [], sha256=sha)
+        return ScanResult(path, verdict, findings, sha256=sha)
 
     def _excluded(self, path: str, exclusions: list[str]) -> bool:
         p = os.path.normcase(os.path.abspath(path))
@@ -195,17 +234,37 @@ class Scanner:
         on_threat: Callable[[ScanResult], None] | None = None,
         cancel: threading.Event | None = None,
         use_defender: bool | None = None,
+        use_cache: bool = True,
     ) -> ScanSummary:
         if use_defender is None:
             use_defender = bool(self.settings.get("defender_on_scan"))
         summary = ScanSummary()
         start = time.monotonic()
         last_report = 0.0
+        cache = self.cache if use_cache and self.settings.get("scan_cache") else None
+        generation = self.generation() if cache is not None else ""
         for path in self.iter_files(targets):
             if cancel is not None and cancel.is_set():
                 summary.cancelled = True
                 break
+            st = None
+            if cache is not None:
+                try:
+                    st = os.stat(path)
+                    sha = cache.lookup(path, st, generation)
+                except OSError:
+                    sha = None
+                if sha and not self.sigdb.lookup(sha):
+                    summary.files_scanned += 1
+                    summary.cached += 1
+                    now = time.monotonic()
+                    if on_progress and now - last_report > 0.1:
+                        last_report = now
+                        on_progress(summary.files_scanned, path)
+                    continue
             result = self.scan_file(path, use_defender=use_defender)
+            if cache is not None and st is not None and result.verdict == CLEAN and result.sha256:
+                cache.mark_clean(path, st, generation, result.sha256)
             summary.files_scanned += 1
             if result.verdict == ERROR:
                 summary.errors += 1
@@ -218,6 +277,8 @@ class Scanner:
             if on_progress and now - last_report > 0.1:
                 last_report = now
                 on_progress(summary.files_scanned, path)
+        if cache is not None:
+            cache.flush()
         summary.duration = time.monotonic() - start
         if on_progress:
             on_progress(summary.files_scanned, "")

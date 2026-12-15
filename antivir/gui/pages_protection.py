@@ -82,6 +82,23 @@ class ProtectionPage(Page):
             "Po připojení vyměnitelného disku se spustí jeho kontrola, včetně odhalení škodlivých souborů "
             "autorun.inf.")).pack(anchor="w")
 
+        # ---------------------------------------------------------- chování
+        tab = ttk.Frame(nb, padding=14)
+        nb.add(tab, text="Štít chování")
+        shield_header(tab, "behavior", "Sledovat chování nově spuštěných programů")
+        ttk.Label(tab, style="Sub.TLabel", wraplength=780, justify="left", text=(
+            "Zachytí typické kroky útoků: dokument Office nebo PDF spouští příkazový řádek či PowerShell "
+            "(škodlivé makro), zamaskovaný PowerShell stahuje kód z internetu, zneužití systémových nástrojů "
+            "(certutil, mshta, regsvr32, rundll32, bitsadmin) a příprava ransomwaru – mazání stínových kopií "
+            "a záloh nebo vypínání Defenderu. Nejnebezpečnější programy se okamžitě pozastaví a Antivir se "
+            "zeptá, co s nimi.")).pack(anchor="w", pady=(0, 8))
+        ttk.Label(tab, text="Povolené programy a příkazy (nebudou hlášeny):").pack(anchor="w")
+        self.beh_lb = tk.Listbox(tab, height=5, relief="solid", borderwidth=1)
+        self.beh_lb.pack(fill="x", pady=(2, 4))
+        for t in s.get("behavior_trusted"):
+            self.beh_lb.insert("end", t)
+        ttk.Button(tab, text="Odebrat vybrané", command=self._remove_beh).pack(anchor="w")
+
         # ---------------------------------------------------------- události
         tab = ttk.Frame(nb, padding=14)
         nb.add(tab, text="Události")
@@ -110,6 +127,9 @@ class ProtectionPage(Page):
             foreground=GRAY if bl.ips else RED)
 
     def reload_lists(self) -> None:
+        self.beh_lb.delete(0, "end")
+        for t in self.app.settings.get("behavior_trusted"):
+            self.beh_lb.insert("end", t)
         self.trusted_lb.delete(0, "end")
         for t in self.app.settings.get("ransomware_trusted"):
             self.trusted_lb.insert("end", t)
@@ -117,6 +137,11 @@ class ProtectionPage(Page):
     def add_event(self, ev, top: bool = True) -> None:
         t, shield, obj, action, detail, tag = ev
         self.events.insert("", 0 if top else "end", values=(t, shield, obj, action, detail), tags=(tag,))
+
+    def _remove_beh(self) -> None:
+        for idx in reversed(self.beh_lb.curselection()):
+            self.beh_lb.delete(idx)
+        self.app.settings.set("behavior_trusted", list(self.beh_lb.get(0, "end")))
 
     def _clear_history(self) -> None:
         if messagebox.askyesno(APP_NAME, "Smazat celou historii událostí?"):

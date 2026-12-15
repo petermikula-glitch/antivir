@@ -17,13 +17,17 @@ Jednoduchý antivirový program pro Windows s grafickým rozhraním v češtině
 | **Ochrana proti ransomwaru** | Hlídá Dokumenty, Obrázky, Plochu, Videa a Hudbu. Pozná hromadné šifrování a přejmenovávání souborů, „výkupné“ poznámky a manipulaci se skrytými návnadovými soubory. Podezřelý program okamžitě **pozastaví** a nabídne ukončení a karanténu. |
 | **Síťový štít** | Hlídá síťová spojení všech programů. Upozorní na komunikaci se známými řídicími servery malwaru (Feodo Tracker, ThreatFox) a na navštívené nebezpečné domény (URLhaus). Nabídne program ukončit nebo adresu zablokovat ve Windows Firewallu. |
 | **USB štít** | Po připojení flash disku nebo paměťové karty ho automaticky zkontroluje, včetně škodlivých souborů `autorun.inf`. |
+| **Štít chování** | Sleduje nově spuštěné programy: dokument Office/PDF spouštějící PowerShell (škodlivé makro), zamaskovaný PowerShell stahující kód, zneužití certutil/mshta/regsvr32/rundll32/bitsadmin, mazání stínových kopií a záloh, vypínání Defenderu, krádež hesel z LSASS. Nejnebezpečnější programy hned pozastaví. |
 
 ### Detekce
 
 | Metoda | Popis |
 |---|---|
 | **Signatury** | Otisky SHA-256 známého malwaru z [MalwareBazaar](https://bazaar.abuse.ch). Automatická aktualizace každých 12 hodin. |
-| **YARA pravidla** | Vzory typické pro malware. Vlastní pravidla stačí vložit do `%LOCALAPPDATA%\Antivir\rules`. |
+| **YARA pravidla** | Vzory typické pro malware, včetně přes 5 000 komunitních pravidel [YARA Forge](https://github.com/YARAHQ/yara-forge) (balíček „core“ s nízkou chybovostí, týdenní aktualizace). Vlastní pravidla stačí vložit do `%LOCALAPPDATA%\Antivir\rules`. |
+| **VirusTotal** | S vaším bezplatným API klíčem ověří podezřelé soubory a procesy proti ~70 antivirům. Posílá se jen otisk SHA-256, nikdy soubor. Pokud soubor hlásí 5 a více antivirů, přesune se do karantény. |
+| **Méně planých poplachů** | Podezření z heuristiky nebo YARA u souborů platně podepsaných Microsoftem se nehlásí. |
+| **Rychlé opakované skeny** | Nezměněné soubory se při dalším skenu nečtou – jejich otisk se jen porovná s aktuální databází. |
 | **Heuristika** | Dvojité přípony (`faktura.pdf.exe`), skryté přípony (RTLO), podezřelé skripty PowerShell/VBS/BAT. |
 | **Microsoft Defender** | Programy nalezené souborovým štítem ověří i Defenderem (druhý názor). |
 | **Archivy ZIP** | Kontroluje i soubory uvnitř ZIP archivů. |
@@ -55,6 +59,8 @@ za zbytečné až rizikové.
 | Funkce | Popis |
 |---|---|
 | **Inteligentní kontrola** | Jedním kliknutím: soubory, běžící procesy, programy po spuštění, zabezpečení Windows, zastaralé aplikace a nepotřebné soubory. |
+| **Prohlížeče a síť** | Kontrola „únosu“: přesměrování v souboru hosts, proxy, podvržené DNS servery, rozšíření a domovské stránky vnucené zásadami, neobvyklý vyhledávač, upravení zástupci prohlížečů. Seznam rozšíření všech prohlížečů s hodnocením rizika. |
+| **Skenovat Antivirem** | Položka v nabídce pravého tlačítka myši u souborů, složek a disků (ve Windows 11 pod „Zobrazit další možnosti“). |
 | **Kontrola zabezpečení** | Antivirus, firewall, aktualizace Windows a Defenderu, ochrana před falšováním, blokování nežádoucích aplikací, řízený přístup ke složkám, UAC, vzdálená plocha, SMBv1, zabezpečení Wi-Fi – s tlačítkem **Opravit**. |
 | **Procesy a spouštění** | Seznam běžících procesů a programů spouštěných se systémem (registr, složka Po spuštění, naplánované úlohy) s kontrolou a digitálním podpisem. Programy lze ukončit, dát do karantény nebo vypnout jejich automatické spuštění. |
 | **Aktualizace aplikací** | Najde zastaralé programy a aktualizuje je přes Správce balíčků Windows (winget). |
@@ -120,6 +126,10 @@ Antivir (i Defender) by ho měl okamžitě zachytit.
 - Ochrana proti ransomwaru reaguje na šifrování až ve chvíli, kdy začne – několik souborů může
   být zasaženo dřív, než se program pozastaví. Zálohujte důležitá data na disk, který není trvale
   připojený.
+- Štít chování zjišťuje nové procesy dotazováním každou sekundu, takže velmi krátké procesy
+  může minout (úplné sledování by vyžadovalo ovladač jádra). Proto je důležité mít zapnutá
+  pravidla ASR v Defenderu – ta blokují totéž přímo v jádře.
+- Bezplatný klíč VirusTotal je jen pro osobní nekomerční použití (4 dotazy za minutu, 500 denně).
 - Heuristika může výjimečně označit i neškodný skript jako „podezřelý“ – takové soubory se
   automaticky do karantény nepřesouvají, rozhodnete sami.
 
@@ -157,6 +167,12 @@ antivir/
   cleaner.py      čištění PC, velké/duplicitní soubory, odinstalace, zástupci, stav disků
   selfupdate.py   automatické aktualizace programu z GitHub Releases
   history.py      trvalá historie událostí
+  virustotal.py   ověření otisku na VirusTotal (API v3, hlídání limitů)
+  yara_forge.py   stahování komunitních pravidel YARA Forge
+  scancache.py    mezipaměť skenování
+  behavior.py     štít chování (podezřelé příkazové řádky, makra Office)
+  hijack.py       kontrola prohlížečů, hosts, proxy, DNS, rozšíření
+  ipc.py          předání požadavku běžící instanci (nabídka Průzkumníka)
   realtime.py     souborový štít (watchdog)
   ransomware.py   ochrana proti ransomwaru (návnady, detekce šifrování, pozastavení procesu)
   netshield.py    síťový štít (Feodo Tracker, ThreatFox, URLhaus)

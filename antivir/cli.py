@@ -91,6 +91,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="antivir", description="Antivir – antivirový skener")
     parser.add_argument("--version", action="version", version=__version__)
     parser.add_argument("--minimized", action="store_true", help="spustit skryté v oznamovací oblasti")
+    parser.add_argument("--scan", nargs="+", metavar="CESTA", dest="shell_scan",
+                        help="zkontrolovat soubory v grafickém rozhraní (nabídka Průzkumníka)")
     sub = parser.add_subparsers(dest="command")
 
     p = sub.add_parser("scan", help="skenovat soubory a složky")
@@ -116,7 +118,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command in (None, "gui"):
         from .gui import run_gui
 
-        return run_gui(minimized=args.minimized)
+        return run_gui(minimized=args.minimized, scan_paths=args.shell_scan)
     if args.command == "quarantine" and args.action != "list" and not args.id:
         parser.error("chybí ID položky")
     return args.func(args)

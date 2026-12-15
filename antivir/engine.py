@@ -6,11 +6,13 @@ import logging
 import logging.handlers
 from pathlib import Path
 
+from .behavior import BehaviorMonitor
 from .config import Settings, data_dir, quarantine_dir, resource_dir, user_rules_dir
 from .netshield import Blocklist, NetworkShield
 from .quarantine import Quarantine
 from .ransomware import RansomwareGuard
 from .realtime import RealtimeProtector
+from .scancache import ScanCache
 from .scanner import Scanner
 from .signatures import SignatureDB
 from .yara_engine import YaraEngine
@@ -33,17 +35,28 @@ class Engine:
     def __init__(self, settings: Settings | None = None):
         self.settings = settings or Settings()
         self.sigdb = SignatureDB(data_dir() / "signatures.db")
-        self.yara = YaraEngine(self.rule_dirs())
-        self.scanner = Scanner(self.settings, self.sigdb, self.yara)
+        self.yara = YaraEngine(self.rule_dirs(), data_dir() / "cache" / "yara_rules.yarc")
+        self.scan_cache = ScanCache(data_dir() / "cache" / "scancache.db")
+        self.scanner = Scanner(self.settings, self.sigdb, self.yara, cache=self.scan_cache)
+        try:
+            self.scan_cache.prune(self.scanner.generation())
+        except Exception as exc:  # poškozená mezipaměť nesmí zastavit program
+            logging.getLogger(__name__).warning("Mezipaměť skenování: %s", exc)
         self.quarantine = Quarantine(quarantine_dir())
         self.realtime = RealtimeProtector(self.scanner, self.quarantine, self.settings)
         self.ransomware = RansomwareGuard(self.settings)
         self.blocklist = Blocklist(data_dir() / "netshield.json")
         self.netshield = NetworkShield(self.settings, self.blocklist)
+        self.behavior = BehaviorMonitor(self.settings)
 
-    @staticmethod
-    def rule_dirs() -> list[Path]:
-        return [resource_dir() / "rules", user_rules_dir()]
+    def rule_dirs(self) -> list[Path]:
+        dirs = [resource_dir() / "rules", user_rules_dir()]
+        if self.settings.get("yara_forge_enabled"):
+            from .yara_forge import forge_dir
+
+            dirs.append(forge_dir())
+        return dirs
 
     def reload_rules(self) -> None:
         self.yara.reload(self.rule_dirs())
+        self.scan_cache.prune(self.scanner.generation())

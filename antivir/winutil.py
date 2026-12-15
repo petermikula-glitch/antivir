@@ -69,6 +69,54 @@ def set_autostart(enabled: bool) -> None:
                 pass
 
 
+# ------------------------------------------------------- nabídka Průzkumníka
+CONTEXT_KEYS = (r"Software\Classes\*\shell\AntivirScan", r"Software\Classes\Directory\shell\AntivirScan",
+                r"Software\Classes\Drive\shell\AntivirScan")
+
+
+def _scan_command() -> tuple[str, str]:
+    if getattr(sys, "frozen", False):
+        return f'"{sys.executable}" --scan "%1"', f'"{sys.executable}",0'
+    pythonw = sys.executable.replace("python.exe", "pythonw.exe")
+    return f'"{pythonw}" -m antivir --scan "%1"', ""
+
+
+def get_context_menu() -> bool:
+    if not IS_WINDOWS:
+        return False
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, CONTEXT_KEYS[0] + r"\command"):
+            return True
+    except OSError:
+        return False
+
+
+def set_context_menu(enabled: bool) -> None:
+    """Položka „Skenovat Antivirem“ v nabídce pravého tlačítka (soubory, složky, disky).
+    Ve Windows 11 je v nabídce „Zobrazit další možnosti“."""
+    if not IS_WINDOWS:
+        return
+    import winreg
+
+    command, icon = _scan_command()
+    for key in CONTEXT_KEYS:
+        if enabled:
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key) as k:
+                winreg.SetValueEx(k, "", 0, winreg.REG_SZ, "Skenovat Antivirem")
+                if icon:
+                    winreg.SetValueEx(k, "Icon", 0, winreg.REG_SZ, icon)
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key + r"\command") as k:
+                winreg.SetValueEx(k, "", 0, winreg.REG_SZ, command)
+        else:
+            for sub in (key + r"\command", key):
+                try:
+                    winreg.DeleteKey(winreg.HKEY_CURRENT_USER, sub)
+                except OSError:
+                    pass
+
+
 # ---------------------------------------------------------------- PowerShell
 def run_powershell(script: str, timeout: int = 60) -> tuple[int, str]:
     """Spustí PowerShell skript skrytě; vrací (návratový kód, výstup v UTF-8)."""

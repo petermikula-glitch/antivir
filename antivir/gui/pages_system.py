@@ -128,6 +128,7 @@ class SystemPage(Page):
         ttk.Button(acts, text="Ukončit proces", command=lambda: self._kill(False)).pack(side="left")
         ttk.Button(acts, text="Ukončit a dát do karantény", command=lambda: self._kill(True)).pack(side="left", padx=6)
         ttk.Button(acts, text="Otevřít umístění", command=self._open_proc).pack(side="right")
+        ttk.Button(acts, text="Ověřit na VirusTotal", command=self._vt_proc).pack(side="right", padx=6)
 
         # --------------------------------------------------------- autostart
         tab = ttk.Frame(nb, padding=10)
@@ -207,6 +208,34 @@ class SystemPage(Page):
                     messagebox.showerror(APP_NAME, f"{p.exe}: {exc}")
         self.app.pages["quarantine"].refresh()
         self.scan_procs()
+
+    def _vt_proc(self) -> None:
+        sel = [i for i in self.proc_tree.selection() if i in self.procs]
+        if not sel:
+            messagebox.showinfo(APP_NAME, "Vyberte proces v seznamu.")
+            return
+        if not self.app.vt.configured:
+            messagebox.showinfo(APP_NAME, "Zadejte nejdřív bezplatný API klíč VirusTotal v Nastavení.")
+            return
+        p = self.procs[sel[0]]
+        if not p.exe:
+            return
+        iid = sel[0]
+
+        def done(res):
+            if isinstance(res, Exception):
+                messagebox.showerror(APP_NAME, str(res))
+                return
+            if self.proc_tree.exists(iid):
+                vals = list(self.proc_tree.item(iid, "values"))
+                vals[3] = res.summary
+                tag = {"malware": "malware", "suspicious": "suspicious", "clean": "ok"}.get(res.verdict, "")
+                self.proc_tree.item(iid, values=vals, tags=(tag,))
+            if res.verdict == "malware":
+                messagebox.showwarning(APP_NAME, f"{p.name}\n{p.exe}\n\n{res.summary}\n\nDoporučujeme proces "
+                                       "ukončit a dát do karantény.")
+
+        self.app.vt_check_file(p.exe, p.result.sha256 if p.result else None, done)
 
     def _open_proc(self) -> None:
         for i in self.proc_tree.selection()[:1]:

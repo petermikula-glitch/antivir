@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import time
 import tkinter as tk
@@ -18,10 +19,11 @@ log = logging.getLogger(__name__)
 EVERY_DAY = ["každé pondělí", "každé úterý", "každou středu", "každý čtvrtek", "každý pátek",
              "každou sobotu", "každou neděli"]
 SHIELDS = [
-    ("realtime", "Souborový štít", "Kontroluje nové a změněné soubory"),
-    ("ransomware", "Ochrana proti ransomwaru", "Hlídá dokumenty a fotky před zašifrováním"),
-    ("netshield", "Síťový štít", "Upozorní na spojení se servery malwaru"),
+    ("realtime", "Souborový štít", "Kontroluje nové soubory"),
+    ("ransomware", "Ochrana proti ransomwaru", "Hlídá dokumenty a fotky"),
+    ("netshield", "Síťový štít", "Hlídá spojení se servery malwaru"),
     ("usb", "USB štít", "Zkontroluje připojené flash disky"),
+    ("behavior", "Štít chování", "Zastaví podezřelé příkazy"),
 ]
 
 
@@ -55,8 +57,8 @@ class OverviewPage(Page):
         self.smart_frame = ttk.Frame(self)
         self.smart_frame.pack(fill="x", pady=(14, 0))
         self.smart_label = ttk.Label(self.smart_frame, text="Inteligentní kontrola prověří soubory, běžící "
-                                     "procesy, programy po spuštění, nastavení zabezpečení Windows a zastaralé "
-                                     "aplikace.", style="Sub.TLabel", wraplength=820)
+                                     "procesy, programy po spuštění, nastavení zabezpečení Windows, zastaralé "
+                                     "aplikace a nepotřebné soubory.", style="Sub.TLabel", wraplength=820)
         self.smart_label.pack(anchor="w")
         self.smart_progress = ttk.Progressbar(self.smart_frame, mode="determinate", maximum=6)
         self.smart_tree = make_tree(self.smart_frame, [("area", "Oblast", 260), ("result", "Výsledek", 560)],
@@ -73,8 +75,8 @@ class OverviewPage(Page):
         self.shield_state: dict[str, tk.Label] = {}
         for i, (key, title, desc) in enumerate(SHIELDS):
             c = tk.Frame(grid, bg=CARD, highlightthickness=1, highlightbackground="#e3e7ee")
-            c.grid(row=i // 2, column=i % 2, sticky="nsew", padx=(0, 10), pady=(0, 10))
-            grid.columnconfigure(i % 2, weight=1)
+            c.grid(row=i // 3, column=i % 3, sticky="nsew", padx=(0, 10), pady=(0, 10))
+            grid.columnconfigure(i % 3, weight=1, uniform="shield")
             tk.Label(c, text=title, bg=CARD, font=(FONT, 11, "bold"), anchor="w").pack(fill="x", padx=14, pady=(10, 0))
             tk.Label(c, text=desc, bg=CARD, fg=GRAY, font=(FONT, 9), anchor="w").pack(fill="x", padx=14)
             row = tk.Frame(c, bg=CARD)
@@ -240,7 +242,7 @@ class ScanPage(Page):
         self._thread: threading.Thread | None = None
         self._cancel = threading.Event()
         self._results: dict[str, ScanResult] = {}
-        self._pending: list[tuple[list[str], str]] = []
+        self._pending: list[tuple[list[str], str, bool]] = []
         bar = ttk.Frame(self)
         bar.pack(fill="x")
         self.buttons = [
@@ -264,7 +266,32 @@ class ScanPage(Page):
         actions.pack(fill="x")
         ttk.Button(actions, text="Přesunout vybrané do karantény", command=self.quarantine_selected).pack(side="left")
         ttk.Button(actions, text="Otevřít umístění", command=self._open).pack(side="left", padx=6)
+        ttk.Button(actions, text="Ověřit na VirusTotal", command=self._vt).pack(side="left")
         ttk.Button(actions, text="Vyčistit seznam", command=self.clear).pack(side="right")
+
+    def _vt(self) -> None:
+        sel = [i for i in self.tree.selection() if i in self._results]
+        if not sel:
+            messagebox.showinfo(APP_NAME, "Vyberte soubor v seznamu.")
+            return
+        if not self.app.vt.configured:
+            messagebox.showinfo(APP_NAME, "Zadejte nejdřív bezplatný API klíč VirusTotal v Nastavení.")
+            return
+        for iid in sel[:4]:
+            r = self._results[iid]
+
+            def done(res, iid=iid, r=r):
+                if isinstance(res, Exception):
+                    self.status.configure(text=str(res))
+                    return
+                if self.tree.exists(iid):
+                    vals = list(self.tree.item(iid, "values"))
+                    vals[2] = f"{r.description}; {res.summary}"
+                    self.tree.item(iid, values=vals)
+                self.status.configure(text=f"{os.path.basename(r.path)}: {res.summary}")
+
+            self.app.vt_check_file(r.path, r.sha256, done)
+        self.status.configure(text="Ověřuji na VirusTotal (posílá se jen otisk souboru)…")
 
     @property
     def is_scanning(self) -> bool:
@@ -299,12 +326,10 @@ class ScanPage(Page):
         else:
             self.progress.stop()
 
-    def start_scan(self, targets: list[str], label: str, show: bool = True) -> None:
+    def start_scan(self, targets: list[str], label: str, show: bool = True, use_cache: bool = True) -> None:
         if self.is_scanning:
-            if show:
-                messagebox.showinfo(APP_NAME, "Sken už probíhá. Počkejte na jeho dokončení.")
-            else:
-                self._pending.append((targets, label))
+            self._pending.append((targets, label, use_cache))
+            self.status.configure(text=f"{label} čeká ve frontě na dokončení probíhajícího skenu…")
             return
         if show:
             self.app.show_window()
@@ -319,7 +344,7 @@ class ScanPage(Page):
             try:
                 summary = app.engine.scanner.scan_paths(
                     targets, lambda n, p: app.post(self._progress, n, p),
-                    lambda r: app.post(self.add_result, r), self._cancel)
+                    lambda r: app.post(self.add_result, r), self._cancel, use_cache=use_cache)
             except Exception as exc:
                 log.exception("Sken selhal")
                 summary = ScanSummary(cancelled=True)
@@ -343,6 +368,8 @@ class ScanPage(Page):
         state = "přerušen" if s.cancelled else "dokončen"
         text = (f"{label} {state}. Zkontrolováno {s.files_scanned} souborů za {s.duration:.0f} s, "
                 f"nalezeno hrozeb: {len(s.threats)}.")
+        if s.cached:
+            text += f" ({s.cached} nezměněných souborů ověřeno rychle podle otisku.)"
         self.status.configure(text=text)
         log.info(text)
         self.app.settings.set("last_scan", time.strftime("%Y-%m-%d %H:%M"))
@@ -359,8 +386,8 @@ class ScanPage(Page):
             self.app.notify(APP_NAME, f"{label} dokončen – nic nebylo nalezeno.")
         self.app.pages["overview"].refresh()
         if self._pending:
-            targets, lbl = self._pending.pop(0)
-            self.start_scan(targets, lbl, show=False)
+            targets, lbl, cache = self._pending.pop(0)
+            self.start_scan(targets, lbl, show=False, use_cache=cache)
 
     def clear(self) -> None:
         self.tree.delete(*self.tree.get_children())

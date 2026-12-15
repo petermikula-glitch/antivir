@@ -161,6 +161,17 @@ DEFAULTS: dict = {
     "scheduled_day": 6,  # 0 = pondělí … 6 = neděle
     "scheduled_time": "12:00",
     "last_scheduled_scan": None,
+    # Detekce v1.3
+    "scan_cache": True,
+    "trust_microsoft_signed": True,
+    "yara_forge_enabled": True,
+    "last_forge_update": None,
+    "vt_api_key": "",  # šifrováno přes DPAPI
+    "vt_auto": True,
+    "vt_day": "",
+    "vt_count": 0,
+    "behavior_enabled": True,
+    "behavior_trusted": [],
     # Aktualizace aplikace z GitHub Releases
     "app_auto_update": True,
     "update_repo": "petermikula-glitch/antivir",

@@ -1,4 +1,4 @@
 """Antivir – jednoduchý antivirový skener pro Windows."""
 
 APP_NAME = "Antivir"
-__version__ = "1.2.0"
+__version__ = "1.3.0"

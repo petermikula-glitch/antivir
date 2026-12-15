@@ -260,8 +260,15 @@ class UpdatePage(Page):
             f"Nebezpečných IP adres: {len(bl.ips):,}   •   Domén: {len(bl.domains):,}   •   "
             f"Aktualizováno: {bl.updated or 'nikdy'}").replace(",", " "))
         y = e.yara
+        from .. import yara_forge
+
+        fi = yara_forge.info() if self.app.settings.get("yara_forge_enabled") else {}
+        forge = (f"YARA Forge: {fi.get('rules', '?')} pravidel z {fi.get('date', '?')}\n" if fi else
+                 "YARA Forge: " + ("zatím nestaženo – klikněte na Aktualizovat\n"
+                                   if self.app.settings.get("yara_forge_enabled") else "vypnuto\n"))
         self.engines.configure(text=(
             f"YARA pravidla: {'aktivní (' + str(len(y.rule_files)) + ' souborů)' if y.available else 'nedostupná – ' + str(y.error)}\n"
+            + forge +
             f"Vlastní pravidla vkládejte do: {user_rules_dir()}\n"
             f"Microsoft Defender (druhý názor): {'dostupný' if defender.available() else 'nenalezen'}"))
 
@@ -313,18 +320,22 @@ class SettingsPage(Page):
         s = app.settings
         self.vars: dict[str, tk.Variable] = {}
 
-        def check(parent, key, text):
+        def check(parent, key, text, after=None):
             var = tk.BooleanVar(value=bool(s.get(key)))
             self.vars[key] = var
-            ttk.Checkbutton(parent, text=text, variable=var,
-                            command=lambda: s.set(key, var.get())).pack(anchor="w", pady=2)
 
-        cols = ttk.Frame(self)
-        cols.pack(fill="both", expand=True, pady=(8, 0))
-        left = ttk.Frame(cols)
-        left.pack(side="left", fill="both", expand=True)
-        right = ttk.Frame(cols)
-        right.pack(side="left", fill="both", expand=True, padx=(20, 0))
+            def changed():
+                s.set(key, var.get())
+                if after:
+                    after(var.get())
+            ttk.Checkbutton(parent, text=text, variable=var, command=changed).pack(anchor="w", pady=2)
+
+        nb = ttk.Notebook(self)
+        nb.pack(fill="both", expand=True, pady=(8, 0))
+        left = ttk.Frame(nb, padding=14)
+        nb.add(left, text="Detekce")
+        right = ttk.Frame(nb, padding=14)
+        nb.add(right, text="Plánování, VirusTotal a další")
 
         ttk.Label(left, text="Detekce", font=(FONT, 11, "bold")).pack(anchor="w", pady=(0, 4))
         check(left, "auto_quarantine", "Škodlivé soubory automaticky přesunout do karantény")
@@ -334,6 +345,10 @@ class SettingsPage(Page):
         check(left, "scan_only_risky", "Skenovat jen rizikové typy souborů (rychlejší)")
         check(left, "defender_realtime", "Souborový štít ověřuje programy i Microsoft Defenderem")
         check(left, "defender_on_scan", "Skenování ověřuje programy i Defenderem (pomalé)")
+        check(left, "yara_forge_enabled", "Komunitní pravidla YARA Forge (přes 5 000 pravidel, týdenní aktualizace)",
+              self._toggle_forge)
+        check(left, "trust_microsoft_signed", "Nehlásit podezření u souborů platně podepsaných Microsoftem")
+        check(left, "scan_cache", "Rychlé opakované skeny (nezměněné soubory ověřit jen podle otisku)")
         row = ttk.Frame(left)
         row.pack(anchor="w", pady=6)
         ttk.Label(row, text="Max. velikost kontrolovaného souboru (MB):").pack(side="left")
@@ -362,16 +377,32 @@ class SettingsPage(Page):
         ttk.Entry(row, textvariable=self.time, width=6).pack(side="left", padx=6)
         ttk.Button(row, text="Uložit", command=self._save_schedule).pack(side="left")
         ttk.Label(right, text="Spustí rychlý sken. Počítač musí být zapnutý a Antivir spuštěný.",
-                  style="Sub.TLabel", wraplength=360).pack(anchor="w")
+                  style="Sub.TLabel", wraplength=760).pack(anchor="w")
+
+        ttk.Label(right, text="VirusTotal", font=(FONT, 11, "bold")).pack(anchor="w", pady=(16, 4))
+        row = ttk.Frame(right)
+        row.pack(anchor="w")
+        ttk.Label(row, text="API klíč:").pack(side="left")
+        self.vt_var = tk.StringVar(value="••••••••" if s.get("vt_api_key") else "")
+        ttk.Entry(row, textvariable=self.vt_var, width=30, show="•").pack(side="left", padx=6)
+        ttk.Button(row, text="Uložit", command=self._save_vt).pack(side="left")
+        check(right, "vt_auto", "Podezřelé soubory automaticky ověřit na VirusTotal")
+        ttk.Label(right, style="Sub.TLabel", wraplength=760, text=(
+            "Bezplatný klíč získáte po registraci na virustotal.com (profil → API key); jen pro osobní, "
+            "nekomerční použití, max. 4 dotazy za minutu a 500 denně. Odesílá se jen otisk souboru, nikdy "
+            "soubor samotný.")).pack(anchor="w")
 
         ttk.Label(right, text="Ostatní", font=(FONT, 11, "bold")).pack(anchor="w", pady=(16, 4))
         check(right, "dnd_mode", "Režim nerušit (hry, filmy, prezentace)")
         ttk.Label(right, text="Při aplikaci na celou obrazovku se běžná oznámení nezobrazí. "
-                  "Vážné hrozby se ukážou vždy.", style="Sub.TLabel", wraplength=360).pack(anchor="w")
+                  "Vážné hrozby se ukážou vždy.", style="Sub.TLabel", wraplength=760).pack(anchor="w")
         if winutil.autostart_supported():
             self.autostart_var = tk.BooleanVar(value=winutil.get_autostart())
             ttk.Checkbutton(right, text="Spouštět Antivir po přihlášení do Windows", variable=self.autostart_var,
                             command=self._toggle_autostart).pack(anchor="w", pady=2)
+            self.ctx_var = tk.BooleanVar(value=winutil.get_context_menu())
+            ttk.Checkbutton(right, text="„Skenovat Antivirem“ v nabídce pravého tlačítka myši",
+                            variable=self.ctx_var, command=self._toggle_ctx).pack(anchor="w", pady=2)
 
     def _save_size(self) -> None:
         try:
@@ -394,6 +425,31 @@ class SettingsPage(Page):
         s.set("last_scheduled_scan", _t.time())  # nový plán platí od teď
         self.app.pages["overview"].refresh()
         messagebox.showinfo(APP_NAME, "Plán skenování uložen.")
+
+    def _toggle_ctx(self) -> None:
+        try:
+            winutil.set_context_menu(self.ctx_var.get())
+        except OSError as exc:
+            messagebox.showerror(APP_NAME, f"Nabídku nelze změnit: {exc}")
+
+    def _save_vt(self) -> None:
+        value = self.vt_var.get().strip()
+        if value == "••••••••":
+            return
+        if value and not re.fullmatch(r"[0-9a-fA-F]{64}", value):
+            messagebox.showerror(APP_NAME, "API klíč VirusTotal má 64 znaků (0–9, a–f).")
+            return
+        self.app.settings.set("vt_api_key", winutil.protect_secret(value) if value else "")
+        self.vt_var.set("••••••••" if value else "")
+        messagebox.showinfo(APP_NAME, "Klíč uložen." if value else "Klíč odstraněn.")
+
+    def _toggle_forge(self, enabled: bool) -> None:
+        from .. import yara_forge
+
+        if enabled and not (yara_forge.forge_dir() / yara_forge.RULE_FILE).exists():
+            self.app.update_all()
+        else:
+            self.app.run_bg(self.app.engine.reload_rules, lambda _: self.app.pages["update"].refresh())
 
     def _toggle_autostart(self) -> None:
         try:

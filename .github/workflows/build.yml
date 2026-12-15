@@ -51,6 +51,7 @@ jobs:
           --hidden-import pystray._win32
           --collect-submodules watchdog
           --collect-submodules antivir
+          --collect-submodules send2trash
           run_antivir.py
 
       - name: Kontrola sestaveného programu
