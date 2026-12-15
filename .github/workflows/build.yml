@@ -1,3 +1,10 @@
+# Sestavení instalátoru pro Windows a vydání nové verze.
+#
+# Vydání vzniká samo po sloučení do main (stejně jako v projektu streamujtv): když verze
+# v antivir/__init__.py ještě nemá vydání v<verze>, workflow ho vytvoří i s instalátorem a
+# kontrolními součty. Nainstalované kopie si ho pak do 12 hodin samy stáhnou.
+# Ve vlastních větvích a pull requestech se jen testuje a sestavuje (výsledek ke stažení v Actions).
+# Text vydání je v RELEASE_NOTES.md. Ruční vydání přes Releases → Publish release funguje dál.
 name: Sestavení pro Windows
 
 on:
@@ -6,14 +13,21 @@ on:
   release:
     types: [published]
   pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: build-${{ github.ref }}
+  # Běh na main vydává – neruší se (přerušené nahrávání by nechalo vydání bez instalátoru).
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
 
@@ -85,7 +99,23 @@ jobs:
             dist/Antivir-portable-*.zip
             dist/*.sha256
 
-      - name: Přiložení souborů k vydání
+      - name: Vydání nové verze (po sloučení do main)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(python -c "import antivir; print(antivir.__version__)")"
+          tag="v$version"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists - bump __version__ for a new release."
+            exit 0
+          fi
+          gh release create "$tag" dist/Antivir-Setup-*.exe dist/Antivir-portable-*.zip dist/*.sha256 \
+            --target "$GITHUB_SHA" --title "Antivir $version" --notes-file RELEASE_NOTES.md --latest
+          echo "Created release $tag"
+
+      - name: Přiložení souborů k ručně vytvořenému vydání
         if: github.event_name == 'release'
         uses: softprops/action-gh-release@v3
         with:

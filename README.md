@@ -158,12 +158,16 @@ python -m antivir quarantine list
 ```
 
 Sestavení instalátoru probíhá automaticky přes GitHub Actions (`.github/workflows/build.yml`):
-PyInstaller vytvoří `Antivir.exe`, Inno Setup z něj udělá instalátor. Novou verzi vydáte na
-GitHubu v **Releases → Draft a new release** (nový tag např. `v1.0.0`) → **Publish release**;
-workflow pak instalátor sestaví a sám ho k vydání přiloží i s kontrolními součty `.sha256`
-(trvá asi 5 minut). Tag musí odpovídat `__version__` v `antivir/__init__.py` (např. `v1.2.0`),
-jinak sestavení vydání selže – tím se brání tomu, aby se uživatelům nabízela špatná verze.
-Nainstalované kopie si novou verzi do 12 hodin stáhnou samy.
+PyInstaller vytvoří `Antivir.exe`, Inno Setup z něj udělá instalátor.
+
+**Vydání nové verze:** zvyšte `__version__` v `antivir/__init__.py`, popište změny v
+`RELEASE_NOTES.md` a změny slučte do větve `main` (pull requestem). Workflow po sloučení sám
+vytvoří vydání `v<verze>` s instalátorem a kontrolními součty `.sha256` (trvá asi 5–8 minut).
+Pokud vydání té verze už existuje, nic se nevydá. Nainstalované kopie si novou verzi do
+12 hodin stáhnou samy. Ve vlastních větvích a pull requestech se jen testuje a sestavuje.
+
+Ručně lze vydat i dál přes **Releases → Draft a new release** (tag musí odpovídat verzi, např.
+`v1.4.0`) – workflow k vydání přiloží instalátor.
 
 ### Struktura
 
