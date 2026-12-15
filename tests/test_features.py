@@ -78,6 +78,14 @@ def _wait_for(pred, timeout=15):
     return False
 
 
+def _unhide(path):
+    """Ransomware před zápisem odstraní atribut „skrytý“; test to napodobí."""
+    if sys.platform == "win32":
+        import ctypes
+
+        ctypes.windll.kernel32.SetFileAttributesW(str(path), 0x80)
+
+
 def test_guard_canary_triggers(engine, tmp_path):
     folder = tmp_path / "Dokumenty"
     folder.mkdir()
@@ -90,6 +98,7 @@ def test_guard_canary_triggers(engine, tmp_path):
         canaries = [p for p in folder.iterdir() if "antivir-kontrola" in p.name]
         assert len(canaries) == 2
         # Obnovení stejného obsahu poplach nespustí.
+        _unhide(canaries[0])
         canaries[0].write_bytes(canaries[0].read_bytes())
         time.sleep(1.5)
         assert not alerts
