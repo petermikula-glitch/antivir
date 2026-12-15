@@ -5,7 +5,8 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from .. import APP_NAME, security_check
+from .. import APP_NAME, privacy, security_check
+from ..config import IS_WINDOWS
 from .common import GRAY, GREEN, RED, Page, folder_list, make_tree
 
 
@@ -99,6 +100,29 @@ class ProtectionPage(Page):
             self.beh_lb.insert("end", t)
         ttk.Button(tab, text="Odebrat vybrané", command=self._remove_beh).pack(anchor="w")
 
+        # ------------------------------------------------ kamera a mikrofon
+        tab = ttk.Frame(nb, padding=14)
+        nb.add(tab, text="Kamera a mikrofon")
+        shield_header(tab, "devices", "Upozornit, když neznámá aplikace zapne kameru nebo mikrofon")
+        ttk.Label(tab, style="Sub.TLabel", wraplength=780, justify="left", text=(
+            "Antivir sleduje záznamy Windows o použití kamery a mikrofonu. Když je zapne aplikace, kterou "
+            "neznáte (ne běžný prohlížeč nebo aplikace pro videohovory), hned vás upozorní a nabídne ji "
+            "ukončit. Zařízení můžete také úplně zakázat všem aplikacím.")).pack(anchor="w", pady=(0, 6))
+        row = ttk.Frame(tab)
+        row.pack(fill="x")
+        self.block_vars: dict[str, tk.BooleanVar] = {}
+        for dev, label in (("webcam", "Zakázat kameru všem aplikacím"),
+                           ("microphone", "Zakázat mikrofon všem aplikacím")):
+            var = tk.BooleanVar(value=False)
+            ttk.Checkbutton(row, text=label, variable=var,
+                            command=lambda d=dev, v=var: self._set_block(d, v.get())).pack(side="left", padx=(0, 18))
+            self.block_vars[dev] = var
+        ttk.Button(row, text="Obnovit", command=self.refresh_devices).pack(side="right")
+        self.dev_tree = make_tree(tab, [("dev", "Zařízení", 90), ("app", "Aplikace", 220),
+                                        ("last", "Naposledy", 140), ("state", "Stav", 110),
+                                        ("path", "Umístění", 360)], height=7, selectmode="browse")
+        self._dev_loaded = False
+
         # ---------------------------------------------------------- události
         tab = ttk.Frame(nb, padding=14)
         nb.add(tab, text="Události")
@@ -113,6 +137,37 @@ class ProtectionPage(Page):
 
     def on_show(self):
         self.refresh()
+        if not self._dev_loaded:
+            self._dev_loaded = True
+            self.refresh_devices()
+
+    def refresh_devices(self) -> None:
+        def work():
+            return privacy.read_usage(), {d: privacy.get_blocked(d) for d in privacy.DEVICES}
+
+        def done(res):
+            uses, blocked = res
+            for d, var in self.block_vars.items():
+                var.set(blocked.get(d, False))
+            self.dev_tree.delete(*self.dev_tree.get_children())
+            uses.sort(key=lambda u: (not u.active, -(u.start.timestamp() if u.start else 0)))
+            for u in uses[:200]:
+                last = u.start.astimezone().strftime("%d.%m.%Y %H:%M") if u.start else "—"
+                state = "● právě používá" if u.active else ("zakázáno" if u.allowed.lower() == "deny" else "")
+                tag = "suspicious" if u.active and not u.known else ("info" if u.active else "")
+                self.dev_tree.insert("", "end", values=(privacy.DEVICES[u.device], u.name, last, state,
+                                                        u.path or "aplikace z Microsoft Store"), tags=(tag,))
+            if not uses and not IS_WINDOWS:
+                self.dev_tree.insert("", "end", values=("", "Funguje jen ve Windows", "", "", ""))
+
+        self.app.run_bg(work, done)
+
+    def _set_block(self, device: str, blocked: bool) -> None:
+        try:
+            privacy.set_blocked(device, blocked)
+        except OSError as exc:
+            messagebox.showerror(APP_NAME, f"Nastavení se nepodařilo změnit: {exc}")
+        self.refresh_devices()
 
     def refresh(self) -> None:
         for key, var in self.vars.items():

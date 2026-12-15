@@ -85,6 +85,59 @@ class ToolsPage(Page):
         self.pwd_result = tk.Label(tab, text="", font=(FONT, 11, "bold"), wraplength=800, justify="left", anchor="w")
         self.pwd_result.pack(anchor="w", fill="x")
 
+        # --------------------------------------------------- izolované spuštění
+        tab = ttk.Frame(nb, padding=12)
+        nb.add(tab, text="Izolované spuštění")
+        ttk.Label(tab, wraplength=800, justify="left", text=(
+            "Nevíte, jestli je stažený program bezpečný? Spusťte ho v izolovaném prostředí Windows Sandbox. "
+            "Je to jednorázový „počítač v počítači“: program v něm nevidí vaše soubory, nemá internet a po "
+            "zavření okna se vše, co udělal, nenávratně smaže.\n\n"
+            "Windows Sandbox je součástí Windows 10/11 Pro, Enterprise a Education (ve verzi Home není).")
+        ).pack(anchor="w")
+        self.sb_status = ttk.Label(tab, text="", wraplength=800, justify="left")
+        self.sb_status.pack(anchor="w", pady=10)
+        row = ttk.Frame(tab)
+        row.pack(anchor="w")
+        self.sb_run = ttk.Button(row, text="Vybrat soubor a spustit…", style="Big.TButton", command=self._sandbox_pick)
+        self.sb_run.pack(side="left")
+        self.sb_enable = ttk.Button(row, text="Zapnout Windows Sandbox", command=app.enable_sandbox)
+        self.sb_enable.pack(side="left", padx=6)
+
+        # ------------------------------------------------------ týdenní zpráva
+        tab = ttk.Frame(nb, padding=12)
+        nb.add(tab, text="Týdenní zpráva")
+        ttk.Label(tab, wraplength=800, justify="left", text=(
+            "Přehled za posledních 7 dní: zachycené hrozby, upozornění štítů, čištění, stav ochrany a "
+            "doporučení. Zpráva se otevře v prohlížeči a uloží se do složky Antiviru (posledních 12 zpráv). "
+            "Automatické vytváření jednou týdně zapnete v Nastavení.")).pack(anchor="w")
+        row = ttk.Frame(tab)
+        row.pack(anchor="w", pady=10)
+        ttk.Button(row, text="Vytvořit zprávu", style="Big.TButton",
+                   command=lambda: app.make_report(open_it=True)).pack(side="left")
+        ttk.Button(row, text="Otevřít složku se zprávami", command=self._open_reports).pack(side="left", padx=6)
+        nb.bind("<<NotebookTabChanged>>", self._tab_changed)
+
+    def _tab_changed(self, _e=None) -> None:
+        if self.nb.index("current") == 3:
+            from .. import sandbox
+
+            state, text = sandbox.status()
+            self.sb_status.configure(text=text, foreground=GREEN if state == "ready" else ORANGE)
+            self.sb_run.configure(state="normal" if state == "ready" else "disabled")
+            self.sb_enable.configure(state="normal" if state == "disabled" else "disabled")
+
+    def _sandbox_pick(self) -> None:
+        path = filedialog.askopenfilename(title="Vyberte soubor ke spuštění v izolaci")
+        if path:
+            self.app.run_in_sandbox(path)
+
+    def _open_reports(self) -> None:
+        from ..config import data_dir
+
+        folder = data_dir() / "reports"
+        folder.mkdir(parents=True, exist_ok=True)
+        winutil.open_file(str(folder))
+
     # ---------------------------------------------------------- aktualizace
     def find_updates(self) -> None:
         if not software_updater.winget_path():
@@ -393,6 +446,7 @@ class SettingsPage(Page):
             "soubor samotný.")).pack(anchor="w")
 
         ttk.Label(right, text="Ostatní", font=(FONT, 11, "bold")).pack(anchor="w", pady=(16, 4))
+        check(right, "weekly_report", "Každý týden vytvořit zprávu o zabezpečení (Nástroje → Týdenní zpráva)")
         check(right, "dnd_mode", "Režim nerušit (hry, filmy, prezentace)")
         ttk.Label(right, text="Při aplikaci na celou obrazovku se běžná oznámení nezobrazí. "
                   "Vážné hrozby se ukážou vždy.", style="Sub.TLabel", wraplength=760).pack(anchor="w")

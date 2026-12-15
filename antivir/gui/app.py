@@ -12,8 +12,9 @@ import tkinter as tk
 from collections import deque
 from tkinter import messagebox, ttk
 
-from .. import APP_NAME, __version__, ipc, processes, selfupdate, winutil, yara_forge
+from .. import APP_NAME, __version__, ipc, processes, report, selfupdate, winutil, yara_forge
 from ..behavior import BehaviorAlert
+from ..privacy import DEVICES, DEVICES_ACC, DeviceUse
 from ..virustotal import VirusTotal, VTError
 from ..config import IS_WINDOWS, quick_scan_targets
 from ..engine import Engine, setup_logging
@@ -28,7 +29,7 @@ log = logging.getLogger(__name__)
 
 AUTO_UPDATE_HOURS = 12
 SHIELD_KEYS = {"realtime": "realtime_enabled", "ransomware": "ransomware_enabled", "netshield": "netshield_enabled",
-               "usb": "usb_autoscan", "behavior": "behavior_enabled"}
+               "usb": "usb_autoscan", "behavior": "behavior_enabled", "devices": "device_guard_enabled"}
 
 
 
@@ -92,6 +93,7 @@ class App:
         engine.ransomware.on_alert = lambda a: self.post(self._on_ransomware_alert, a)
         engine.netshield.on_alert = lambda a: self.post(self._on_net_alert, a)
         engine.behavior.on_alert = lambda a: self.post(self._on_behavior_alert, a)
+        engine.devices.on_start = lambda u: self.post(self._on_device_use, u)
         self._vt: VirusTotal | None = None
 
         # ---------------------------------------------------------- rozvržení
@@ -240,6 +242,8 @@ class App:
                 self.usb.start()
             elif name == "behavior":
                 e.behavior.start()
+            elif name == "devices":
+                e.devices.start()
         except Exception as exc:
             log.error("Štít %s se nepodařilo spustit: %s", name, exc)
 
@@ -256,11 +260,14 @@ class App:
             self.usb.stop()
         elif name == "behavior":
             e.behavior.stop()
+        elif name == "devices":
+            e.devices.stop()
 
     def shield_running(self, name: str) -> bool:
         e = self.engine
         return {"realtime": e.realtime.running, "ransomware": e.ransomware.running,
-                "netshield": e.netshield.running, "usb": self.usb.running, "behavior": e.behavior.running}[name]
+                "netshield": e.netshield.running, "usb": self.usb.running, "behavior": e.behavior.running,
+                "devices": e.devices.running}[name]
 
     def set_shield(self, name: str, enabled: bool) -> None:
         self.settings.set(SHIELD_KEYS[name], enabled)
@@ -283,6 +290,8 @@ class App:
             return RED, "Nejste plně chráněni", "Souborový štít (ochrana v reálném čase) je vypnutý."
         labels = {"ransomware": "ochrana proti ransomwaru", "netshield": "síťový štít", "usb": "USB štít",
                   "behavior": "štít chování"}
+        if IS_WINDOWS:
+            labels["devices"] = "ochrana kamery a mikrofonu"
         off = [n for n in labels if not self.shield_running(n)]
         if off:
             return ORANGE, "Ochrana je částečně vypnutá", "Vypnuto: " + ", ".join(labels[n] for n in off)
@@ -495,6 +504,140 @@ class App:
         else:
             self.notify("Podezřelé chování programu", f"{alert.name}: {alert.title}")
 
+    # ------------------------------------------------- kamera a mikrofon
+    def _on_device_use(self, use: DeviceUse) -> None:
+        what = DEVICES.get(use.device, use.device)
+        what_acc = DEVICES_ACC.get(use.device, what)
+        page = self.pages["protection"]
+        if hasattr(page, "refresh_devices"):
+            page.refresh_devices()
+        trusted = [t.lower() for t in self.settings.get("device_trusted")]
+        if use.known or use.app.lower() in trusted:
+            self.add_event("Kamera a mikrofon", use.name, "Použito", f"{what} – známá aplikace", "info")
+            return
+        self.add_event("Kamera a mikrofon", use.name, "Upozornění", f"{what} – zapnuto neznámou aplikací",
+                       "suspicious", count=False)
+        msg = (f"Aplikace začala používat {what_acc}:\n\n{use.name}\n{use.path or use.app}\n\n"
+               "Pokud jste ji právě nespustili vy (videohovor, nahrávání), může jít o špehování.")
+
+        def kill_it():
+            import psutil
+
+            target = os.path.normcase(use.path)
+            for p in psutil.process_iter(["exe"]):
+                try:
+                    if target and os.path.normcase(p.info["exe"] or "") == target:
+                        p.kill()
+                        log.warning("Ochrana kamery: ukončen %s (PID %d)", use.name, p.pid)
+                except (psutil.Error, OSError):
+                    continue
+
+        def trust():
+            items = self.settings.get("device_trusted")
+            if use.app not in items:
+                items.append(use.app)
+                self.settings.set("device_trusted", items)
+
+        def block():
+            from .. import privacy
+
+            privacy.set_blocked(use.device, True)
+            kill_it()
+            if hasattr(page, "refresh_devices"):
+                page.refresh_devices()
+
+        buttons = [("Ukončit aplikaci", kill_it), (f"Zakázat {what_acc} všem", block),
+                   ("Důvěřovat", trust), ("V pořádku", lambda: None)]
+        if not use.packaged and use.path:
+            buttons.insert(1, ("Ověřit soubor", lambda: self.pages["scan"].start_scan(
+                [use.path], f"Kontrola: {use.name}", show=True, use_cache=False)))
+        self.notify(f"Použití: {what}", f"{use.name} používá {what_acc}", important=True)
+        ActionDialog(self.root, f"Aplikace používá {what_acc}", msg, buttons)
+
+    # ---------------------------------------------------- izolované spuštění
+    def run_in_sandbox(self, path: str) -> None:
+        from .. import sandbox
+
+        state, text = sandbox.status()
+        if state != "ready":
+            if state == "disabled" and messagebox.askyesno(APP_NAME, text + "\n\nZapnout Windows Sandbox teď?"):
+                self.enable_sandbox()
+            elif state != "disabled":
+                messagebox.showinfo(APP_NAME, text)
+            return
+        if not messagebox.askyesno(APP_NAME, (
+                f"Spustit soubor v izolovaném prostředí (Windows Sandbox)?\n\n{path}\n\n"
+                "Sandbox je jednorázový oddělený Windows bez přístupu k vašim souborům a bez internetu. "
+                "Po zavření okna sandboxu se vše smaže. Spuštění může trvat i minutu.")):
+            return
+
+        def done(_):
+            self.add_history("info", "Izolované spuštění", f"Spuštěno v sandboxu: {os.path.basename(path)}")
+
+        self.run_bg(lambda: sandbox.run(path), done,
+                    lambda exc: messagebox.showerror(APP_NAME, f"Sandbox se nepodařilo spustit: {exc}"))
+
+    def enable_sandbox(self) -> None:
+        from .. import sandbox
+
+        def done(ok):
+            if ok:
+                messagebox.showinfo(APP_NAME, "Windows Sandbox byl zapnut. Restartujte počítač, aby se dokončila "
+                                              "instalace.")
+            else:
+                messagebox.showwarning(APP_NAME, "Sandbox se nepodařilo zapnout (zrušeno, nebo počítač nemá "
+                                                 "zapnutou virtualizaci v BIOSu/UEFI).")
+
+        self.run_bg(sandbox.enable, done)
+
+    # ------------------------------------------------------ týdenní zpráva
+    def report_status(self) -> dict:
+        from .. import security_check
+
+        color, title, sub = self.status()
+        status = {"protection": f"{title} – {sub}", "color": color, "signatures": self.engine.sigdb.count(),
+                  "last_scan": self.settings.get("last_scan"), "blocked_total": self.settings.get("stats_blocked") or 0,
+                  "defender": "nezjištěno", "checks": []}
+        try:
+            for c in security_check.run_all():
+                if c.status in (security_check.WARN, security_check.BAD):
+                    status["checks"].append((security_check.STATUS_ICONS[c.status], c.title, c.detail))
+        except Exception as exc:
+            log.debug("Kontrola zabezpečení pro zprávu: %s", exc)
+        try:
+            from .. import defender_ctl
+
+            st = defender_ctl.get_status()
+            if st.available:
+                if not st.active:
+                    status["defender"] = "v pasivním režimu"
+                elif st.raw.get("rtp"):
+                    status["defender"] = "zapnutý"
+                else:
+                    status["defender"] = "ochrana v reálném čase VYPNUTÁ"
+        except Exception:
+            pass
+        return status
+
+    def make_report(self, open_it: bool = True, notify: bool = False) -> None:
+        def work():
+            stats = report.collect(self.history)
+            path = report.save(report.render(stats, self.report_status()))
+            return stats, path
+
+        def done(res):
+            stats, path = res
+            self.settings.set("last_report", time.time())
+            log.info("Týdenní zpráva uložena: %s", path)
+            if open_it:
+                winutil.open_file(str(path))
+            if notify:
+                self.notify("Týdenní zpráva o zabezpečení",
+                            f"Za týden: {stats.threats} hrozeb, {stats.warnings} upozornění. "
+                            "Zprávu najdete v Nástrojích.")
+
+        self.run_bg(work, done, lambda exc: log.error("Týdenní zprávu se nepodařilo vytvořit: %s", exc))
+
     # ----------------------------------------------------- Průzkumník / IPC
     def _ipc_tick(self) -> None:
         if self._closing:
@@ -544,6 +687,12 @@ class App:
             s.set("last_maintenance", time.time())
             log.info("Spouštím automatickou údržbu (čištění)")
             self.pages["cleaner"].run_maintenance()
+        if s.get("weekly_report"):
+            if not s.get("last_report"):
+                s.set("last_report", time.time())  # první zpráva za týden od instalace
+            elif report.due(s.get("last_report")) and not winutil.user_is_busy():
+                s.set("last_report", time.time())
+                self.make_report(open_it=False, notify=True)
         self.root.after(60000, self._scheduler_tick)
 
     def _maybe_auto_update(self) -> None:

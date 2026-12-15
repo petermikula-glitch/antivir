@@ -172,6 +172,12 @@ DEFAULTS: dict = {
     "vt_count": 0,
     "behavior_enabled": True,
     "behavior_trusted": [],
+    # v1.4
+    "device_guard_enabled": True,
+    "device_trusted": [],
+    "weekly_report": True,
+    "last_report": None,
+    "dns_provider": "",
     # Aktualizace aplikace z GitHub Releases
     "app_auto_update": True,
     "update_repo": "petermikula-glitch/antivir",

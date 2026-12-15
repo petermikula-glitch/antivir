@@ -18,6 +18,7 @@ Jednoduchý antivirový program pro Windows s grafickým rozhraním v češtině
 | **Síťový štít** | Hlídá síťová spojení všech programů. Upozorní na komunikaci se známými řídicími servery malwaru (Feodo Tracker, ThreatFox) a na navštívené nebezpečné domény (URLhaus). Nabídne program ukončit nebo adresu zablokovat ve Windows Firewallu. |
 | **USB štít** | Po připojení flash disku nebo paměťové karty ho automaticky zkontroluje, včetně škodlivých souborů `autorun.inf`. |
 | **Štít chování** | Sleduje nově spuštěné programy: dokument Office/PDF spouštějící PowerShell (škodlivé makro), zamaskovaný PowerShell stahující kód, zneužití certutil/mshta/regsvr32/rundll32/bitsadmin, mazání stínových kopií a záloh, vypínání Defenderu, krádež hesel z LSASS. Nejnebezpečnější programy hned pozastaví. |
+| **Kamera a mikrofon** | Upozorní, když kameru nebo mikrofon zapne neznámá aplikace (běžné prohlížeče a aplikace pro videohovory jen zaznamená), nabídne ji ukončit nebo zařízení zakázat všem aplikacím. Ukáže, které aplikace kameru a mikrofon kdy použily. |
 
 ### Detekce
 
@@ -60,6 +61,10 @@ za zbytečné až rizikové.
 |---|---|
 | **Inteligentní kontrola** | Jedním kliknutím: soubory, běžící procesy, programy po spuštění, zabezpečení Windows, zastaralé aplikace a nepotřebné soubory. |
 | **Prohlížeče a síť** | Kontrola „únosu“: přesměrování v souboru hosts, proxy, podvržené DNS servery, rozšíření a domovské stránky vnucené zásadami, neobvyklý vyhledávač, upravení zástupci prohlížečů. Seznam rozšíření všech prohlížečů s hodnocením rizika. |
+| **Domácí síť** | Najde zařízení ve vaší místní síti (router, telefony, tiskárny, kamery, NAS…) a upozorní na nebezpečně otevřené služby – Telnet, FTP, VNC, vzdálenou plochu, vzdálenou správu routeru TR-069. |
+| **Bezpečné DNS** | Jedním kliknutím přepne DNS na Quad9 nebo Cloudflare, které blokují škodlivé a podvodné domény pro všechny programy. Ve Windows 11 se dotazy navíc šifrují (DNS over HTTPS). Původní nastavení jde vrátit. |
+| **Izolované spuštění** | Nedůvěryhodný program spustí ve Windows Sandbox – jednorázovém odděleném Windows bez přístupu k vašim souborům a bez internetu; po zavření se vše smaže (Windows Pro/Enterprise/Education). |
+| **Týdenní zpráva** | Jednou týdně přehled v prohlížeči: zachycené hrozby, upozornění, čištění, stav ochrany a doporučení. |
 | **Skenovat Antivirem** | Položka v nabídce pravého tlačítka myši u souborů, složek a disků (ve Windows 11 pod „Zobrazit další možnosti“). |
 | **Kontrola zabezpečení** | Antivirus, firewall, aktualizace Windows a Defenderu, ochrana před falšováním, blokování nežádoucích aplikací, řízený přístup ke složkám, UAC, vzdálená plocha, SMBv1, zabezpečení Wi-Fi – s tlačítkem **Opravit**. |
 | **Procesy a spouštění** | Seznam běžících procesů a programů spouštěných se systémem (registr, složka Po spuštění, naplánované úlohy) s kontrolou a digitálním podpisem. Programy lze ukončit, dát do karantény nebo vypnout jejich automatické spuštění. |
@@ -129,6 +134,11 @@ Antivir (i Defender) by ho měl okamžitě zachytit.
 - Štít chování zjišťuje nové procesy dotazováním každou sekundu, takže velmi krátké procesy
   může minout (úplné sledování by vyžadovalo ovladač jádra). Proto je důležité mít zapnutá
   pravidla ASR v Defenderu – ta blokují totéž přímo v jádře.
+- Ochrana kamery a mikrofonu vychází ze záznamů Windows o použití zařízení (stejné, jaké ukazuje
+  ikona v oznamovací oblasti), takže upozorní do 2 sekund po zapnutí – nezabrání prvnímu snímku.
+  Aplikace, které obcházejí systémové rozhraní (ovladače), neuvidí.
+- Kontrola domácí sítě jen zkouší připojení na běžné porty; nehledá zranitelnosti firmwaru.
+  Používejte ji jen ve vlastní síti.
 - Bezplatný klíč VirusTotal je jen pro osobní nekomerční použití (4 dotazy za minutu, 500 denně).
 - Heuristika může výjimečně označit i neškodný skript jako „podezřelý“ – takové soubory se
   automaticky do karantény nepřesouvají, rozhodnete sami.
@@ -173,6 +183,11 @@ antivir/
   behavior.py     štít chování (podezřelé příkazové řádky, makra Office)
   hijack.py       kontrola prohlížečů, hosts, proxy, DNS, rozšíření
   ipc.py          předání požadavku běžící instanci (nabídka Průzkumníka)
+  privacy.py      ochrana kamery a mikrofonu (záznamy CapabilityAccessManager)
+  sandbox.py      spuštění ve Windows Sandbox (.wsb)
+  lan.py          kontrola domácí sítě
+  securedns.py    bezpečné DNS (Quad9 / Cloudflare, DNS over HTTPS)
+  report.py       týdenní zpráva o zabezpečení (HTML)
   realtime.py     souborový štít (watchdog)
   ransomware.py   ochrana proti ransomwaru (návnady, detekce šifrování, pozastavení procesu)
   netshield.py    síťový štít (Feodo Tracker, ThreatFox, URLhaus)

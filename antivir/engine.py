@@ -7,6 +7,7 @@ import logging.handlers
 from pathlib import Path
 
 from .behavior import BehaviorMonitor
+from .privacy import DeviceGuard
 from .config import Settings, data_dir, quarantine_dir, resource_dir, user_rules_dir
 from .netshield import Blocklist, NetworkShield
 from .quarantine import Quarantine
@@ -48,6 +49,7 @@ class Engine:
         self.blocklist = Blocklist(data_dir() / "netshield.json")
         self.netshield = NetworkShield(self.settings, self.blocklist)
         self.behavior = BehaviorMonitor(self.settings)
+        self.devices = DeviceGuard()
 
     def rule_dirs(self) -> list[Path]:
         dirs = [resource_dir() / "rules", user_rules_dir()]

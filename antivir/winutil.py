@@ -297,6 +297,14 @@ def open_location(path: str) -> None:
         subprocess.Popen(["xdg-open", folder])
 
 
+def open_file(path: str) -> None:
+    """Otevře soubor ve výchozí aplikaci (např. zprávu HTML v prohlížeči)."""
+    if IS_WINDOWS:
+        os.startfile(path)  # type: ignore[attr-defined]
+    else:
+        subprocess.Popen(["xdg-open", path])
+
+
 def open_uri(uri: str) -> None:
     """Otevře stránku nastavení Windows (např. ms-settings:windowsupdate)."""
     if IS_WINDOWS:

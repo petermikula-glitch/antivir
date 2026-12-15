@@ -24,6 +24,7 @@ SHIELDS = [
     ("netshield", "Síťový štít", "Hlídá spojení se servery malwaru"),
     ("usb", "USB štít", "Zkontroluje připojené flash disky"),
     ("behavior", "Štít chování", "Zastaví podezřelé příkazy"),
+    ("devices", "Kamera a mikrofon", "Upozorní na špehování"),
 ]
 
 
@@ -267,6 +268,7 @@ class ScanPage(Page):
         ttk.Button(actions, text="Přesunout vybrané do karantény", command=self.quarantine_selected).pack(side="left")
         ttk.Button(actions, text="Otevřít umístění", command=self._open).pack(side="left", padx=6)
         ttk.Button(actions, text="Ověřit na VirusTotal", command=self._vt).pack(side="left")
+        ttk.Button(actions, text="Spustit izolovaně", command=self._sandbox).pack(side="left", padx=6)
         ttk.Button(actions, text="Vyčistit seznam", command=self.clear).pack(side="right")
 
     def _vt(self) -> None:
@@ -418,6 +420,14 @@ class ScanPage(Page):
     def _open(self) -> None:
         for iid in self.tree.selection()[:1]:
             winutil.open_location(self.tree.item(iid, "values")[0])
+
+    def _sandbox(self) -> None:
+        sel = self.tree.selection()
+        path = self.tree.item(sel[0], "values")[0] if sel else ""
+        if not path or not os.path.isfile(path):
+            messagebox.showinfo(APP_NAME, "Vyberte v seznamu soubor, který ještě existuje (není v karanténě).")
+            return
+        self.app.run_in_sandbox(path)
 
 
 class QuarantinePage(Page):
