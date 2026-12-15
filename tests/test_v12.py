@@ -272,7 +272,7 @@ def test_blocklist_partial_and_total_failure(tmp_path):
         raise urllib.error.URLError("Tunnel connection failed: 403 Forbidden")
 
     with pytest.raises(RuntimeError, match=r"feodo, threatfox, urlhaus: přístup odmítnut \(403\)"):
-        bl.update(fail_all)
+        bl.update(fail_all, auth_key="k")
 
     def partial(url, dest):
         if url == netshield.FEODO_URL:
@@ -280,5 +280,5 @@ def test_blocklist_partial_and_total_failure(tmp_path):
         else:
             raise urllib.error.HTTPError(url, 500, "err", {}, None)
 
-    assert bl.update(partial) == 1
+    assert bl.update(partial, auth_key="k") == 1
     assert bl.match_ip("203.0.113.5")

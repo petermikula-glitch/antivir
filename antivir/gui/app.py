@@ -703,7 +703,7 @@ class App:
         if last:
             try:
                 due = time.time() - time.mktime(time.strptime(last, "%Y-%m-%d %H:%M:%S")) > AUTO_UPDATE_HOURS * 3600
-            except ValueError:
+            except (ValueError, OverflowError):
                 pass
         if due and self.settings.get("auto_update"):
             self.update_all(silent=True)
@@ -733,6 +733,7 @@ class App:
             try:
                 n = update_network_lists(self.engine.blocklist, auth_key=key, progress=progress)
                 messages.append(f"{n} nebezpečných adres pro síťový štít")
+                errors += [f"{k}: {m}" for k, m in self.engine.blocklist.errors]
             except Exception as exc:
                 errors.append(f"síťové seznamy: {short_error(exc)}")
             s = self.settings
@@ -754,7 +755,7 @@ class App:
             text = ("Hotovo – " + ", ".join(messages) + ".") if messages else ""
             if errors:
                 hint = ""
-                if any("401" in e or "403" in e for e in errors):
+                if any("401" in e or "403" in e for e in errors) and not any("Auth-Key" in e for e in errors):
                     hint = " Server vyžaduje Auth-Key – získáte ho zdarma na auth.abuse.ch."
                 text += (" " if text else "") + "Chyby: " + "; ".join(errors) + hint
                 log.error("Aktualizace: %s", "; ".join(errors))

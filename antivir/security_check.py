@@ -204,12 +204,19 @@ def evaluate(data: dict) -> list[Check]:
 
     # Windows Update
     wu = data.get("wu")
+    days = None
     if wu:
         try:
-            days = int((time.time() - time.mktime(time.strptime(wu, "%Y-%m-%d"))) // 86400)
-        except ValueError:
-            days = None
-        if days is not None and days > 35:
+            parsed = time.strptime(wu, "%Y-%m-%d")
+            # „nikdy“ hlásí Windows jako rok 1601 – takové datum bereme jako nezjištěné
+            if parsed.tm_year >= 2000:
+                days = int((time.time() - time.mktime(parsed)) // 86400)
+        except (ValueError, OverflowError):
+            pass
+        if days is None:
+            wu = None
+    if wu:
+        if days > 35:
             checks.append(Check("windows_update", "Aktualizace Windows", WARN,
                                 f"Poslední aktualizace byla nainstalována před {days} dny.",
                                 "Otevřít Windows Update"))

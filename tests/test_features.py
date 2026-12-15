@@ -179,19 +179,24 @@ def test_blocklist_update_and_persist(engine, tmp_path):
     from antivir.netshield import Blocklist
 
     payload = {
-        "feodo": "# x\n198.51.100.1\n",
-        "threatfox": '"d","1","198.51.100.2:80","ip:port","c2","m","a","QakBot"\n',
-        "urlhaus": "127.0.0.1\tbad.example.org\n",
+        "feodo": "# x\n45.9.148.1\n",
+        "threatfox": ('# "first_seen_utc","ioc_id","ioc_value","ioc_type","threat_type","fk_malware","malware_alias",'
+                      '"malware_printable","last_seen_utc","confidence_level"\n'
+                      '"2026-12-15 10:00:00", "1", "45.9.148.2:80", "ip:port", "botnet_cc", "win.qakbot", "", '
+                      '"QakBot", "", "100"\n'),
+        "urlhaus": ('# id,dateadded,url,url_status,last_online,threat,tags,urlhaus_link,reporter\n'
+                    '"1","2026-12-15 10:00:00","http://bad.example.org/x.exe","online","","malware_download",'
+                    '"exe","https://urlhaus.abuse.ch/url/1/","r"\n'),
     }
 
     def download(url, dest):
         key = "feodo" if "feodo" in url else "threatfox" if "threatfox" in url else "urlhaus"
         dest.write_text(payload[key], encoding="utf-8")
 
-    n = engine.blocklist.update(download)
-    assert n == 3
+    n = engine.blocklist.update(download, auth_key="tajny-klic")
+    assert n == 3 and engine.blocklist.errors == []
     again = Blocklist(engine.blocklist.path)
-    assert again.match_ip("198.51.100.2").startswith("QakBot")
+    assert again.match_ip("45.9.148.2").startswith("QakBot")
     assert again.match_domain("x.bad.example.org")
 
 

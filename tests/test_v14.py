@@ -186,3 +186,85 @@ def test_weekly_report(tmp_path):
     path = report.save(html_text, now)
     assert path.exists() and path.suffix == ".html"
     assert report.due(now - 8 * 86400, now) and not report.due(now - 86400, now) and not report.due(None, now)
+
+
+# ------------------------------------------------- nové exporty abuse.ch (2026)
+def test_export_url_puts_key_in_path():
+    from antivir.updater import export_url
+
+    assert export_url("bazaar", " ab/c ") == "https://mb-api.abuse.ch/v2/files/exports/ab%2Fc/recent.csv"
+    assert export_url("threatfox", "k").startswith("https://threatfox-api.abuse.ch/v2/files/exports/k/")
+    assert export_url("urlhaus", "k", "x.zip").endswith("/k/x.zip")
+
+
+@pytest.fixture()
+def sigdb(tmp_path):
+    from antivir.signatures import SignatureDB
+
+    return SignatureDB(tmp_path / "sig.db")
+
+
+def test_signatures_need_key(sigdb):
+    from antivir.updater import AuthKeyMissing, short_error, update_signatures
+
+    with pytest.raises(AuthKeyMissing) as exc:
+        update_signatures(sigdb, auth_key="")
+    assert "auth.abuse.ch" in short_error(exc.value)
+
+
+def test_signatures_full_falls_back(sigdb, monkeypatch):
+    import urllib.error
+
+    from antivir import updater
+
+    tried = []
+    sha = "e" * 64
+
+    def fake(url, dest, key="", progress=None):
+        tried.append(url.rsplit("/", 1)[1])
+        if not url.endswith("recent.csv"):
+            raise urllib.error.HTTPError(url, 404, "nf", {}, None)
+        assert "/v2/files/exports/KEY/" in url
+        dest.write_text('# "first_seen_utc","sha256_hash","md5_hash","sha1_hash","reporter","file_name",'
+                        '"file_type_guess","mime_type","signature"\n'
+                        f'"2026-12-15 10:00:00","{sha}","x","y","r","a.exe","exe","m","Lumma"\n', encoding="utf-8")
+
+    monkeypatch.setattr(updater, "_download", fake)
+    assert updater.update_signatures(sigdb, full=True, auth_key="KEY") == 1
+    assert tried == ["full.csv.zip", "full.zip", "recent.csv"]
+    assert sigdb.lookup(sha) == "Lumma [MalwareBazaar]"
+
+
+def test_bazaar_header_with_other_column_order():
+    from antivir.updater import parse_bazaar_csv
+
+    sha = "f" * 64
+    lines = ["sha256_hash,signature,file_type\n", f"{sha},n/a,dll\n"]
+    assert list(parse_bazaar_csv(iter(lines))) == [(sha, "Malware (dll) [MalwareBazaar]")]
+
+
+def test_threatfox_and_urlhaus_parsers_skip_shared_hosts():
+    from antivir.netshield import parse_threatfox, parse_urlhaus_csv
+
+    tf = [
+        '# "first_seen_utc","ioc_id","ioc_value","ioc_type","threat_type","fk_malware","malware_alias",'
+        '"malware_printable","last_seen_utc","confidence_level"',
+        '"t","1","evil-c2.top","domain","botnet_cc","x","","Remcos","","100"',
+        '"t","2","https://raw.githubusercontent.com/a/b/x.exe","url","payload_delivery","x","","Lumma","","100"',
+        '"t","3","http://91.92.240.10:8080/gate.php","url","botnet_cc","x","","Vidar","","90"',
+        '"t","4","maybe.example.net","domain","botnet_cc","x","","Low","","25"',
+        '"t","5","10.0.0.5:443","ip:port","botnet_cc","x","","Priv","","100"',
+        '"t","6","' + "a" * 64 + '","sha256_hash","payload","x","","Hash","","100"',
+    ]
+    ips, domains = parse_threatfox(tf)
+    assert domains == {"evil-c2.top": "Remcos [ThreatFox]"}
+    assert ips == {"91.92.240.10": "Vidar [ThreatFox]"}
+    uh = [
+        "# id,dateadded,url,url_status,last_online,threat,tags,urlhaus_link,reporter",
+        '"1","d","http://evil-dl.xyz/a.exe","online","","malware_download","","l","r"',
+        '"2","d","http://dead.xyz/a.exe","offline","","malware_download","","l","r"',
+        '"3","d","https://cdn.discordapp.com/attachments/1/x.exe","online","","malware_download","","l","r"',
+        '"4","d","http://103.45.1.9:5000/bins/mozi.m","online","","malware_download","","l","r"',
+    ]
+    ips, domains = parse_urlhaus_csv(uh)
+    assert list(domains) == ["evil-dl.xyz"] and list(ips) == ["103.45.1.9"]

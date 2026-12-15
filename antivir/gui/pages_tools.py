@@ -260,8 +260,8 @@ class UpdatePage(Page):
         self.auto_var = tk.BooleanVar(value=bool(app.settings.get("auto_update")))
         ttk.Checkbutton(db, text="Aktualizovat automaticky (každých 12 hodin)", variable=self.auto_var,
                         command=lambda: app.settings.set("auto_update", self.auto_var.get())).pack(anchor="w", pady=8)
-        ttk.Label(db, text="Auth-Key pro abuse.ch (zdarma na auth.abuse.ch, vyžadováno při chybě 401/403):"
-                  ).pack(anchor="w", pady=(10, 2))
+        ttk.Label(db, text="Auth-Key pro abuse.ch (povinný, zdarma na auth.abuse.ch – bez něj se databáze "
+                  "virů neaktualizuje):", wraplength=780).pack(anchor="w", pady=(10, 2))
         key_row = ttk.Frame(db)
         key_row.pack(anchor="w")
         self.key_var = tk.StringVar(value=app.settings.get("abusech_auth_key") or "")

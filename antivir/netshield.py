@@ -9,7 +9,6 @@ Zdroje (abuse.ch, zdarma):
 
 from __future__ import annotations
 
-import csv
 import ipaddress
 import json
 import logging
@@ -21,6 +20,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterable
+from urllib.parse import urlsplit
 
 from . import winutil
 from .config import IS_WINDOWS, Settings
@@ -32,9 +32,21 @@ try:
 except Exception:  # pragma: no cover
     psutil = None
 
-FEODO_URL = "https://feodotracker.abuse.ch/downloads/ipblocklist_recommended.txt"
-THREATFOX_URL = "https://threatfox.abuse.ch/export/csv/ip-port/recent/"
-URLHAUS_HOSTS_URL = "https://urlhaus.abuse.ch/downloads/hostfile/"
+FEODO_URL = "https://feodotracker.abuse.ch/downloads/ipblocklist_recommended.txt"  # stále bez klíče
+# ThreatFox a URLhaus: exporty s Auth-Key v adrese (updater.export_url); staré bez klíče vrací 410.
+
+# Sdílené hostingy a zkracovače odkazů: malware se z nich sice šíří, ale zablokování celé
+# domény by hlásilo poplach u běžných stránek (GitHub, Disk Google, Discord…).
+SHARED_HOSTS = (
+    "github.com", "githubusercontent.com", "github.io", "gitlab.com", "bitbucket.org", "sourceforge.net",
+    "google.com", "googleusercontent.com", "googleapis.com", "gstatic.com", "goo.gl", "youtube.com",
+    "microsoft.com", "live.com", "office.com", "sharepoint.com", "onedrive.com", "1drv.ms", "windows.net",
+    "azureedge.net", "amazonaws.com", "dropbox.com", "dropboxusercontent.com", "discord.com", "discordapp.com",
+    "discordapp.net", "telegram.org", "t.me", "mediafire.com", "mega.nz", "mega.io", "pastebin.com", "paste.ee",
+    "yandex.ru", "yandex.net", "archive.org", "apple.com", "icloud.com", "facebook.com", "fbcdn.net",
+    "whatsapp.net", "jsdelivr.net", "unpkg.com", "wetransfer.com", "cloudflare.com", "bit.ly", "tinyurl.com",
+    "t.co", "is.gd", "cutt.ly", "rb.gy", "shorturl.at", "localhost",
+)
 
 IP_PORT_RE = re.compile(r"^(\d{1,3}(?:\.\d{1,3}){3}):(\d+)$")
 DOMAIN_RE = re.compile(r"^[a-z0-9.-]+\.[a-z]{2,}$")
@@ -55,21 +67,85 @@ def parse_ip_list(lines: Iterable[str], name: str) -> dict[str, str]:
     return result
 
 
-def parse_threatfox_csv(lines: Iterable[str]) -> dict[str, str]:
-    result = {}
-    data = (line for line in lines if line.strip() and not line.lstrip().startswith("#"))
-    for row in csv.reader(data, skipinitialspace=True):
-        ip = None
-        for cell in row:
-            m = IP_PORT_RE.match(cell.strip())
-            if m:
-                ip = m.group(1)
-                break
-        if not ip:
+def is_shared_host(domain: str) -> bool:
+    domain = domain.lower().rstrip(".")
+    return any(domain == h or domain.endswith("." + h) for h in SHARED_HOSTS)
+
+
+def _public_ip(text: str) -> str | None:
+    try:
+        ip = ipaddress.ip_address(text.strip("[]"))
+    except ValueError:
+        return None
+    return str(ip) if ip.is_global else None
+
+
+def host_of(url: str) -> str:
+    try:
+        return (urlsplit(url if "://" in url else "http://" + url).hostname or "").lower().rstrip(".")
+    except ValueError:
+        return ""
+
+
+def _add_host(host: str, name: str, ips: dict, domains: dict) -> None:
+    if not host:
+        return
+    ip = _public_ip(host)
+    if ip:
+        ips.setdefault(ip, name)
+    elif DOMAIN_RE.match(host) and not is_shared_host(host):
+        domains.setdefault(host, name)
+
+
+def parse_threatfox(lines: Iterable[str]) -> tuple[dict[str, str], dict[str, str]]:
+    """Export ThreatFox (CSV) → (IP adresy, domény). Bere IOC typu ip:port, domain a url."""
+    from .updater import EMPTY, col, csv_records
+
+    ips: dict[str, str] = {}
+    domains: dict[str, str] = {}
+    for header, row in csv_records(lines):
+        value = col(header, row, "ioc_value", "ioc")
+        kind = col(header, row, "ioc_type").lower()
+        name = col(header, row, "malware_printable", "malware")
+        conf = col(header, row, "confidence_level")
+        if not header or not value:
+            value = next((c for c in row if IP_PORT_RE.match(c)), "")
+            kind = "ip:port" if value else ""
+            name = row[7] if len(row) > 7 else ""
+        if conf.isdigit() and int(conf) < 50:
             continue
-        name = row[7].strip() if len(row) > 7 and row[7].strip() not in ("", "n/a") else "hrozba"
-        result[ip] = f"{name} [ThreatFox]"
-    return result
+        label = f"{name if name.lower() not in EMPTY else 'hrozba'} [ThreatFox]"
+        if kind == "ip:port":
+            m = IP_PORT_RE.match(value)
+            ip = _public_ip(m.group(1)) if m else None
+            if ip:
+                ips.setdefault(ip, label)
+        elif kind == "domain":
+            _add_host(value.lower().rstrip("."), label, ips, domains)
+        elif kind == "url":
+            _add_host(host_of(value), label, ips, domains)
+    return ips, domains
+
+
+def parse_threatfox_csv(lines: Iterable[str]) -> dict[str, str]:
+    return parse_threatfox(lines)[0]
+
+
+def parse_urlhaus_csv(lines: Iterable[str]) -> tuple[dict[str, str], dict[str, str]]:
+    """Export URLhaus (CSV s adresami URL) → (IP adresy, domény) serverů, které šíří malware."""
+    from .updater import col, csv_records
+
+    ips: dict[str, str] = {}
+    domains: dict[str, str] = {}
+    for header, row in csv_records(lines):
+        url = col(header, row, "url") or next((c for c in row if "://" in c), "")
+        status = col(header, row, "url_status").lower()
+        if not url or status == "offline":
+            continue
+        threat = col(header, row, "threat")
+        label = "šíření malwaru [URLhaus]" if not threat or threat == "malware_download" else f"{threat} [URLhaus]"
+        _add_host(host_of(url), label, ips, domains)
+    return ips, domains
 
 
 def parse_hostfile(lines: Iterable[str]) -> dict[str, str]:
@@ -80,7 +156,7 @@ def parse_hostfile(lines: Iterable[str]) -> dict[str, str]:
             continue
         parts = line.split()
         domain = (parts[1] if len(parts) > 1 else parts[0]).lower().rstrip(".")
-        if DOMAIN_RE.match(domain):
+        if DOMAIN_RE.match(domain) and not is_shared_host(domain):
             result[domain] = "šíření malwaru [URLhaus]"
     return result
 
@@ -91,6 +167,7 @@ class Blocklist:
         self.ips: dict[str, str] = {}
         self.domains: dict[str, str] = {}
         self.updated: str | None = None
+        self.errors: list[tuple[str, str]] = []
         self.load()
 
     def load(self) -> None:
@@ -121,32 +198,44 @@ class Blocklist:
                 return hit
         return None
 
-    def update(self, download: Callable[[str, Path], None], progress: Callable[[str], None] | None = None) -> int:
+    def update(self, download: Callable[[str, Path], None], progress: Callable[[str], None] | None = None,
+               auth_key: str = "") -> int:
         """Stáhne všechny seznamy. `download(url, cil)` stáhne soubor."""
+        from .updater import KEY_HINT, export_url, short_error
+
         ips: dict[str, str] = {}
         domains: dict[str, str] = {}
         errors = []
+        sources = [("feodo", FEODO_URL)]
+        for kind in ("threatfox", "urlhaus"):
+            if auth_key:
+                sources.append((kind, export_url(kind, auth_key)))
+            else:
+                errors.append((kind, KEY_HINT))
         with tempfile.TemporaryDirectory() as tmp:
-            for url, kind in ((FEODO_URL, "feodo"), (THREATFOX_URL, "threatfox"), (URLHAUS_HOSTS_URL, "urlhaus")):
+            for kind, url in sources:
                 dest = Path(tmp) / kind
                 try:
                     if progress:
                         progress(f"Stahuji seznam nebezpečných adres ({kind})…")
                     download(url, dest)
-                    lines = dest.read_text(encoding="utf-8", errors="ignore").splitlines()
-                except Exception as exc:
-                    from .updater import short_error
+                    from .updater import _lines
 
+                    lines = list(_lines(dest))
+                except Exception as exc:
                     errors.append((kind, short_error(exc)))
                     continue
                 if kind == "feodo":
                     ips.update(parse_ip_list(lines, "řídicí server botnetu [Feodo Tracker]"))
-                elif kind == "threatfox":
-                    for ip, name in parse_threatfox_csv(lines).items():
-                        ips.setdefault(ip, name)
                 else:
-                    domains.update(parse_hostfile(lines))
+                    new_ips, new_domains = (parse_threatfox if kind == "threatfox" else parse_urlhaus_csv)(lines)
+                    for ip, name in new_ips.items():
+                        ips.setdefault(ip, name)
+                    for d, name in new_domains.items():
+                        domains.setdefault(d, name)
+        self.errors = errors
         if not ips and not domains:
+            errors.sort(key=lambda e: ["feodo", "threatfox", "urlhaus"].index(e[0]))
             msgs = {m for _, m in errors}
             if len(msgs) == 1:
                 raise RuntimeError(f"{', '.join(k for k, _ in errors)}: {msgs.pop()}")

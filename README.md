@@ -111,9 +111,11 @@ Kdyby byl repozitář veřejný, token není potřeba.
 
 ### Auth-Key pro abuse.ch
 
-Pokud aktualizace hlásí chybu 401/403, server vyžaduje bezplatný klíč: zaregistrujte se na
-[auth.abuse.ch](https://auth.abuse.ch), zkopírujte svůj **Auth-Key** a vložte ho v záložce
-**Aktualizace**.
+Od podzimu 2026 abuse.ch poskytuje data (MalwareBazaar, ThreatFox, URLhaus) **jen s bezplatným
+klíčem**; staré adresy bez klíče odpovídají chybou 410. Zaregistrujte se na
+[auth.abuse.ch](https://auth.abuse.ch), zkopírujte svůj **Auth-Key** a vložte ho v
+**Aktualizace → Databáze virů**. Bez klíče funguje jen seznam Feodo Tracker a pravidla YARA.
+Antivir od verze 1.4.0 používá nové adresy exportů (`…-api.abuse.ch/v2/files/exports/<klíč>/…`).
 
 ### Ověření funkce
 
