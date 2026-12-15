@@ -1,0 +1,119 @@
+"""Příkazová řádka: python -m antivir scan|update|quarantine|gui"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+
+from . import __version__
+from .config import full_scan_targets, quick_scan_targets
+from .scanner import VERDICT_LABELS
+
+
+def _engine():
+    from .engine import Engine, setup_logging
+
+    setup_logging()
+    return Engine()
+
+
+def cmd_scan(args) -> int:
+    engine = _engine()
+    if args.quick:
+        targets = quick_scan_targets()
+    elif args.full:
+        targets = full_scan_targets()
+    else:
+        targets = args.paths
+    if not targets:
+        print("Zadejte cestu, --quick nebo --full.")
+        return 2
+
+    def progress(n, path):
+        if path:
+            print(f"\r{n} souborů…", end="", flush=True)
+
+    def threat(result):
+        print(f"\r[{VERDICT_LABELS[result.verdict]}] {result.path}\n    {result.description}")
+
+    summary = engine.scanner.scan_paths(targets, progress, threat, use_defender=args.defender)
+    print(f"\rZkontrolováno souborů: {summary.files_scanned}, hrozeb: {len(summary.threats)}, "
+          f"chyb: {summary.errors}, čas: {summary.duration:.1f} s")
+    if args.quarantine:
+        for r in summary.threats:
+            if r.verdict == "malware":
+                try:
+                    engine.quarantine.add(r.path, r.description, r.sha256)
+                    print(f"Do karantény: {r.path}")
+                except OSError as exc:
+                    print(f"Nelze přesunout {r.path}: {exc}")
+    return 1 if summary.threats else 0
+
+
+def cmd_update(args) -> int:
+    from .updater import update_signatures
+
+    engine = _engine()
+    try:
+        added = update_signatures(
+            engine.sigdb, full=args.full, auth_key=engine.settings.get("abusech_auth_key"),
+            progress=lambda m: print(m),
+        )
+    except Exception as exc:
+        print(f"Aktualizace selhala: {exc}")
+        return 1
+    print(f"Přidáno {added} signatur, celkem {engine.sigdb.count()}.")
+    return 0
+
+
+def cmd_quarantine(args) -> int:
+    engine = _engine()
+    q = engine.quarantine
+    if args.action == "list":
+        for item in q.list():
+            print(f"{item['id']}  {item['date']}  {item['original_path']}\n    {item['detection']}")
+    elif args.action == "restore":
+        print("Obnoveno do:", q.restore(args.id))
+    elif args.action == "delete":
+        q.delete(args.id)
+        print("Smazáno.")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="antivir", description="Antivir – antivirový skener")
+    parser.add_argument("--version", action="version", version=__version__)
+    parser.add_argument("--minimized", action="store_true", help="spustit skryté v oznamovací oblasti")
+    sub = parser.add_subparsers(dest="command")
+
+    p = sub.add_parser("scan", help="skenovat soubory a složky")
+    p.add_argument("paths", nargs="*")
+    p.add_argument("--quick", action="store_true", help="rychlý sken")
+    p.add_argument("--full", action="store_true", help="úplný sken všech disků")
+    p.add_argument("--defender", action="store_true", help="ověřovat i Microsoft Defenderem")
+    p.add_argument("--quarantine", action="store_true", help="škodlivé soubory přesunout do karantény")
+    p.set_defaults(func=cmd_scan)
+
+    p = sub.add_parser("update", help="aktualizovat databázi signatur")
+    p.add_argument("--full", action="store_true", help="stáhnout celou databázi")
+    p.set_defaults(func=cmd_update)
+
+    p = sub.add_parser("quarantine", help="správa karantény")
+    p.add_argument("action", choices=["list", "restore", "delete"])
+    p.add_argument("id", nargs="?")
+    p.set_defaults(func=cmd_quarantine)
+
+    sub.add_parser("gui", help="spustit grafické rozhraní")
+
+    args = parser.parse_args(argv)
+    if args.command in (None, "gui"):
+        from .gui import run_gui
+
+        return run_gui(minimized=args.minimized)
+    if args.command == "quarantine" and args.action != "list" and not args.id:
+        parser.error("chybí ID položky")
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

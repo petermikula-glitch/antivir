@@ -1,0 +1,44 @@
+"""Sestavení všech částí antiviru do jednoho objektu."""
+
+from __future__ import annotations
+
+import logging
+import logging.handlers
+from pathlib import Path
+
+from .config import Settings, data_dir, quarantine_dir, resource_dir, user_rules_dir
+from .quarantine import Quarantine
+from .realtime import RealtimeProtector
+from .scanner import Scanner
+from .signatures import SignatureDB
+from .yara_engine import YaraEngine
+
+
+def setup_logging(level: int = logging.INFO) -> Path:
+    log_path = data_dir() / "antivir.log"
+    root = logging.getLogger()
+    if not any(isinstance(h, logging.handlers.RotatingFileHandler) for h in root.handlers):
+        handler = logging.handlers.RotatingFileHandler(
+            log_path, maxBytes=2 * 1024 * 1024, backupCount=3, encoding="utf-8"
+        )
+        handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+        root.addHandler(handler)
+    root.setLevel(level)
+    return log_path
+
+
+class Engine:
+    def __init__(self, settings: Settings | None = None):
+        self.settings = settings or Settings()
+        self.sigdb = SignatureDB(data_dir() / "signatures.db")
+        self.yara = YaraEngine(self.rule_dirs())
+        self.scanner = Scanner(self.settings, self.sigdb, self.yara)
+        self.quarantine = Quarantine(quarantine_dir())
+        self.realtime = RealtimeProtector(self.scanner, self.quarantine, self.settings)
+
+    @staticmethod
+    def rule_dirs() -> list[Path]:
+        return [resource_dir() / "rules", user_rules_dir()]
+
+    def reload_rules(self) -> None:
+        self.yara.reload(self.rule_dirs())
