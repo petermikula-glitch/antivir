@@ -40,6 +40,7 @@ jobs:
           --add-data "antivir/rules;antivir/rules"
           --hidden-import pystray._win32
           --collect-submodules watchdog
+          --collect-submodules antivir
           run_antivir.py
 
       - name: Kontrola sestaveného programu

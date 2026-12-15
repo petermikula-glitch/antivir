@@ -7,7 +7,9 @@ import logging.handlers
 from pathlib import Path
 
 from .config import Settings, data_dir, quarantine_dir, resource_dir, user_rules_dir
+from .netshield import Blocklist, NetworkShield
 from .quarantine import Quarantine
+from .ransomware import RansomwareGuard
 from .realtime import RealtimeProtector
 from .scanner import Scanner
 from .signatures import SignatureDB
@@ -35,6 +37,9 @@ class Engine:
         self.scanner = Scanner(self.settings, self.sigdb, self.yara)
         self.quarantine = Quarantine(quarantine_dir())
         self.realtime = RealtimeProtector(self.scanner, self.quarantine, self.settings)
+        self.ransomware = RansomwareGuard(self.settings)
+        self.blocklist = Blocklist(data_dir() / "netshield.json")
+        self.netshield = NetworkShield(self.settings, self.blocklist)
 
     @staticmethod
     def rule_dirs() -> list[Path]:

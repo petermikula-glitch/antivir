@@ -70,6 +70,28 @@ def default_watch_folders() -> list[str]:
     return [str(p) for p in folders if p.is_dir()]
 
 
+def default_protected_folders() -> list[str]:
+    """Složky chráněné proti ransomwaru (dokumenty, fotky…)."""
+    names = ["Documents", "Pictures", "Desktop", "Videos", "Music"]
+    return [str(p) for p in (_known_folder(n) for n in names) if p.is_dir()]
+
+
+def removable_drives() -> list[str]:
+    """Připojené vyměnitelné disky (USB flash disky, karty)."""
+    if not IS_WINDOWS:
+        return []
+    import ctypes
+
+    drives = []
+    bitmask = ctypes.windll.kernel32.GetLogicalDrives()
+    for i, letter in enumerate(string.ascii_uppercase):
+        if bitmask & (1 << i):
+            root = f"{letter}:\\"
+            if ctypes.windll.kernel32.GetDriveTypeW(root) == 2:  # DRIVE_REMOVABLE
+                drives.append(root)
+    return drives
+
+
 def quick_scan_targets() -> list[str]:
     folders = [_known_folder("Downloads"), _known_folder("Desktop"), _known_folder("Documents")]
     folders += startup_folders()
@@ -125,6 +147,25 @@ DEFAULTS: dict = {
     "abusech_auth_key": "",
     "auto_update": True,
     "last_update": None,
+    # Ochrana proti ransomwaru
+    "ransomware_enabled": True,
+    "ransomware_folders": None,  # None = výchozí složky
+    "ransomware_canaries": True,
+    "ransomware_trusted": [],
+    # Síťový štít
+    "netshield_enabled": True,
+    # USB štít
+    "usb_autoscan": True,
+    # Plánované skenování: off / daily / weekly
+    "scheduled_scan": "weekly",
+    "scheduled_day": 6,  # 0 = pondělí … 6 = neděle
+    "scheduled_time": "12:00",
+    "last_scheduled_scan": None,
+    # Ostatní
+    "dnd_mode": True,
+    "shred_passes": 1,
+    "stats_blocked": 0,
+    "last_scan": None,
 }
 
 
@@ -147,6 +188,13 @@ class Settings:
                 pass
             if self._data.get("watch_folders") is None:
                 self._data["watch_folders"] = default_watch_folders()
+            if self._data.get("ransomware_folders") is None:
+                self._data["ransomware_folders"] = default_protected_folders()
+            if self._data.get("last_scheduled_scan") is None:
+                import time
+
+                # Plán začíná běžet od první instalace, ne zpětně.
+                self._data["last_scheduled_scan"] = time.time()
 
     def save(self) -> None:
         with self._lock:
@@ -164,3 +212,10 @@ class Settings:
         with self._lock:
             self._data[key] = value
             self.save()
+
+    def increment(self, key: str, by: int = 1) -> int:
+        with self._lock:
+            value = int(self._data.get(key) or 0) + by
+            self._data[key] = value
+            self.save()
+            return value

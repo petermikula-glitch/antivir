@@ -1,0 +1,147 @@
+"""Stránka Ochrana: nastavení štítů a přehled událostí."""
+
+from __future__ import annotations
+
+import tkinter as tk
+from tkinter import messagebox, ttk
+
+from .. import APP_NAME, security_check
+from .common import GRAY, GREEN, RED, Page, folder_list, make_tree
+
+
+class ProtectionPage(Page):
+    title = "Ochrana"
+    subtitle = "Štíty běží na pozadí a chrání počítač, i když je okno Antiviru zavřené."
+
+    def __init__(self, parent, app):
+        super().__init__(parent, app)
+        s = app.settings
+        nb = ttk.Notebook(self)
+        nb.pack(fill="both", expand=True)
+        self.nb = nb
+        self.vars: dict[str, tk.BooleanVar] = {}
+        self.state_lbls: dict[str, ttk.Label] = {}
+
+        def shield_header(tab, key, text):
+            row = ttk.Frame(tab)
+            row.pack(fill="x", pady=(0, 8))
+            var = tk.BooleanVar(value=app.shield_running(key))
+            ttk.Checkbutton(row, text=text, variable=var,
+                            command=lambda: app.set_shield(key, var.get())).pack(side="left")
+            lbl = ttk.Label(row, text="")
+            lbl.pack(side="right")
+            self.vars[key] = var
+            self.state_lbls[key] = lbl
+
+        # --------------------------------------------------- souborový štít
+        tab = ttk.Frame(nb, padding=14)
+        nb.add(tab, text="Souborový štít")
+        shield_header(tab, "realtime", "Zapnout souborový štít (kontrola nových a změněných souborů)")
+        ttk.Label(tab, text="Sledované složky (nové soubory se v nich okamžitě kontrolují):").pack(anchor="w")
+        self.watch_lb = folder_list(tab, s.get("watch_folders"), self._set_watch)
+        ttk.Label(tab, style="Sub.TLabel", wraplength=780, text=(
+            "Škodlivé soubory se automaticky přesunou do karantény (lze vypnout v Nastavení). "
+            "Podezřelé soubory se jen nahlásí.")).pack(anchor="w")
+
+        # ------------------------------------------------------- ransomware
+        tab = ttk.Frame(nb, padding=14)
+        nb.add(tab, text="Ransomware")
+        shield_header(tab, "ransomware", "Zapnout ochranu proti ransomwaru")
+        ttk.Label(tab, style="Sub.TLabel", wraplength=780, text=(
+            "Antivir hlídá chráněné složky. Když nějaký program začne hromadně šifrovat nebo přejmenovávat "
+            "soubory nebo sáhne na skryté návnadové soubory, Antivir ho okamžitě pozastaví a zeptá se vás, "
+            "co s ním.")).pack(anchor="w", pady=(0, 8))
+        self.canary_var = tk.BooleanVar(value=bool(s.get("ransomware_canaries")))
+        ttk.Checkbutton(tab, text="Vytvořit skryté návnadové soubory (doporučeno)", variable=self.canary_var,
+                        command=self._toggle_canaries).pack(anchor="w")
+        ttk.Label(tab, text="Chráněné složky:").pack(anchor="w", pady=(8, 0))
+        self.rw_lb = folder_list(tab, s.get("ransomware_folders"), self._set_rw_folders, height=4)
+        ttk.Label(tab, text="Důvěryhodné programy (smí měnit chráněné soubory):").pack(anchor="w")
+        self.trusted_lb = folder_list(tab, s.get("ransomware_trusted"), self._set_trusted,
+                                      add_title="Vyberte program", add_file=True, height=3)
+        ttk.Button(tab, text="Zapnout navíc „Řízený přístup ke složkám“ v Microsoft Defenderu…",
+                   command=self._enable_cfa).pack(anchor="w", pady=4)
+
+        # --------------------------------------------------------- síťový štít
+        tab = ttk.Frame(nb, padding=14)
+        nb.add(tab, text="Síťový štít")
+        shield_header(tab, "netshield", "Zapnout síťový štít")
+        ttk.Label(tab, style="Sub.TLabel", wraplength=780, text=(
+            "Každých pár sekund kontroluje síťová spojení všech programů a navštívené domény. Když se "
+            "nějaký program připojí ke známému řídicímu serveru malwaru (botnetu), Antivir vás upozorní a "
+            "nabídne program ukončit nebo adresu zablokovat ve firewallu.")).pack(anchor="w", pady=(0, 8))
+        self.net_info = ttk.Label(tab, text="")
+        self.net_info.pack(anchor="w")
+        ttk.Button(tab, text="Aktualizovat seznamy", command=lambda: app.update_all()).pack(anchor="w", pady=8)
+
+        # ------------------------------------------------------------- USB
+        tab = ttk.Frame(nb, padding=14)
+        nb.add(tab, text="USB štít")
+        shield_header(tab, "usb", "Automaticky kontrolovat připojené flash disky a paměťové karty")
+        ttk.Label(tab, style="Sub.TLabel", wraplength=780, text=(
+            "Po připojení vyměnitelného disku se spustí jeho kontrola, včetně odhalení škodlivých souborů "
+            "autorun.inf.")).pack(anchor="w")
+
+        # ---------------------------------------------------------- události
+        tab = ttk.Frame(nb, padding=14)
+        nb.add(tab, text="Události")
+        self.events = make_tree(tab, [("time", "Čas", 110), ("shield", "Štít", 120), ("obj", "Objekt", 330),
+                                      ("action", "Akce", 110), ("detail", "Podrobnosti", 330)])
+        for ev in list(app.events):
+            self.add_event(ev, top=False)
+
+    def on_show(self):
+        self.refresh()
+
+    def refresh(self) -> None:
+        for key, var in self.vars.items():
+            running = self.app.shield_running(key)
+            var.set(running)
+            self.state_lbls[key].configure(text="● Zapnuto" if running else "● Vypnuto",
+                                           foreground=GREEN if running else RED)
+        bl = self.app.engine.blocklist
+        self.net_info.configure(text=(
+            f"Nebezpečných IP adres: {len(bl.ips):,}   •   Nebezpečných domén: {len(bl.domains):,}   •   "
+            f"Aktualizováno: {bl.updated or 'nikdy'}").replace(",", " "),
+            foreground=GRAY if bl.ips else RED)
+
+    def reload_lists(self) -> None:
+        self.trusted_lb.delete(0, "end")
+        for t in self.app.settings.get("ransomware_trusted"):
+            self.trusted_lb.insert("end", t)
+
+    def add_event(self, ev, top: bool = True) -> None:
+        t, shield, obj, action, detail, tag = ev
+        self.events.insert("", 0 if top else "end", values=(t, shield, obj, action, detail), tags=(tag,))
+
+    # -------------------------------------------------------------- změny
+    def _set_watch(self, folders):
+        self.app.settings.set("watch_folders", folders)
+        self.app.restart_shield("realtime")
+
+    def _set_rw_folders(self, folders):
+        old = self.app.settings.get("ransomware_folders")
+        self.app.engine.ransomware.remove_canaries(old)
+        self.app.settings.set("ransomware_folders", folders)
+        self.app.restart_shield("ransomware")
+
+    def _set_trusted(self, items):
+        self.app.settings.set("ransomware_trusted", items)
+
+    def _toggle_canaries(self):
+        enabled = self.canary_var.get()
+        self.app.settings.set("ransomware_canaries", enabled)
+        if not enabled:
+            self.app.engine.ransomware.remove_canaries(self.app.settings.get("ransomware_folders"))
+        self.app.restart_shield("ransomware")
+
+    def _enable_cfa(self):
+        if not messagebox.askyesno(APP_NAME, (
+                "Řízený přístup ke složkám je ochrana přímo v Microsoft Defenderu (funguje jen, když je Defender "
+                "hlavním antivirem). Zabrání neznámým programům měnit soubory v Dokumentech, Obrázcích apod.\n\n"
+                "Některé programy (např. starší hry nebo editory) pak bude potřeba povolit ručně v Zabezpečení "
+                "Windows.\n\nZapnout? Windows se zeptá na oprávnění správce.")):
+            return
+        self.app.run_bg(lambda: security_check.fix("cfa"),
+                        lambda ok: messagebox.showinfo(APP_NAME, "Zapnuto." if ok else
+                                                       "Nepodařilo se zapnout (zrušeno, nebo Defender není aktivní)."))

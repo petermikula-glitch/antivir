@@ -9,24 +9,45 @@ Jednoduchý antivirový program pro Windows s grafickým rozhraním v češtině
 
 ## Co umí
 
+### Štíty (běží na pozadí)
+
+| Štít | Popis |
+|---|---|
+| **Souborový štít** | Sleduje složky Stažené soubory, Plocha a Po spuštění; nové soubory hned zkontroluje a škodlivé přesune do karantény. |
+| **Ochrana proti ransomwaru** | Hlídá Dokumenty, Obrázky, Plochu, Videa a Hudbu. Pozná hromadné šifrování a přejmenovávání souborů, „výkupné“ poznámky a manipulaci se skrytými návnadovými soubory. Podezřelý program okamžitě **pozastaví** a nabídne ukončení a karanténu. |
+| **Síťový štít** | Hlídá síťová spojení všech programů. Upozorní na komunikaci se známými řídicími servery malwaru (Feodo Tracker, ThreatFox) a na navštívené nebezpečné domény (URLhaus). Nabídne program ukončit nebo adresu zablokovat ve Windows Firewallu. |
+| **USB štít** | Po připojení flash disku nebo paměťové karty ho automaticky zkontroluje, včetně škodlivých souborů `autorun.inf`. |
+
+### Detekce
+
+| Metoda | Popis |
+|---|---|
+| **Signatury** | Otisky SHA-256 známého malwaru z [MalwareBazaar](https://bazaar.abuse.ch). Automatická aktualizace každých 12 hodin. |
+| **YARA pravidla** | Vzory typické pro malware. Vlastní pravidla stačí vložit do `%LOCALAPPDATA%\Antivir\rules`. |
+| **Heuristika** | Dvojité přípony (`faktura.pdf.exe`), skryté přípony (RTLO), podezřelé skripty PowerShell/VBS/BAT. |
+| **Microsoft Defender** | Programy nalezené souborovým štítem ověří i Defenderem (druhý názor). |
+| **Archivy ZIP** | Kontroluje i soubory uvnitř ZIP archivů. |
+
+### Kontroly a nástroje
+
 | Funkce | Popis |
 |---|---|
-| **Signatury** | Porovnává otisky SHA-256 souborů s databází známého malwaru z [MalwareBazaar](https://bazaar.abuse.ch) (abuse.ch). Aktualizuje se automaticky každých 12 hodin. |
-| **YARA pravidla** | Hledá vzory typické pro malware (např. Mimikatz, texty výkupného ransomwaru). Vlastní pravidla stačí vložit do `%LOCALAPPDATA%\Antivir\rules`. |
-| **Heuristika** | Odhalí dvojité přípony (`faktura.pdf.exe`), skryté přípony (znak RTLO) a podezřelé skripty PowerShell/VBS/BAT (stahování a spouštění kódu, vypínání Defenderu, mazání záloh). |
-| **Microsoft Defender** | Programy a skripty nově objevené v reálném čase nechá zkontrolovat i Defenderem (`MpCmdRun.exe`). |
-| **Ochrana v reálném čase** | Sleduje složky Stažené soubory, Plocha a Po spuštění; nové soubory hned zkontroluje a škodlivé přesune do karantény. |
-| **Archivy ZIP** | Kontroluje i soubory uvnitř ZIP archivů. |
-| **Karanténa** | Nalezené soubory zakóduje, takže se nedají spustit. Lze je obnovit nebo smazat. |
-| **Skenování** | Rychlý sken (rizikové složky), úplný sken (všechny disky), sken vybrané složky nebo souborů. |
-| **Oznamovací oblast** | Běží na pozadí u hodin, upozorní na nalezené hrozby. |
+| **Inteligentní kontrola** | Jedním kliknutím: soubory, běžící procesy, programy po spuštění, zabezpečení Windows a zastaralé aplikace. |
+| **Kontrola zabezpečení** | Antivirus, firewall, aktualizace Windows a Defenderu, ochrana před falšováním, blokování nežádoucích aplikací, řízený přístup ke složkám, UAC, vzdálená plocha, SMBv1, zabezpečení Wi-Fi – s tlačítkem **Opravit**. |
+| **Procesy a spouštění** | Seznam běžících procesů a programů spouštěných se systémem (registr, složka Po spuštění, naplánované úlohy) s kontrolou a digitálním podpisem. Programy lze ukončit, dát do karantény nebo vypnout jejich automatické spuštění. |
+| **Aktualizace aplikací** | Najde zastaralé programy a aktualizuje je přes Správce balíčků Windows (winget). |
+| **Skartovač souborů** | Bezpečné smazání: přepsání náhodnými daty před smazáním. |
+| **Kontrola hesla** | Zjistí, jestli heslo uniklo (Have I Been Pwned). Heslo z počítače neodchází – posílá se jen 5 znaků jeho otisku. |
+| **Plánované skenování** | Denně nebo týdně v nastavený čas. |
+| **Režim nerušit** | Při hrách, filmech a prezentacích na celou obrazovku nezobrazuje běžná oznámení. |
+| **Karanténa** | Zakódované soubory, které nejdou spustit; lze je obnovit nebo smazat. |
 
 ## Instalace
 
 1. Na GitHubu otevřete záložku **Actions** → poslední úspěšný běh **Sestavení pro Windows**
    → v části **Artifacts** stáhněte **Antivir-Windows** (případně ze záložky **Releases**, pokud
    bylo vydáno).
-2. Rozbalte stažený ZIP a spusťte `Antivir-Setup-1.0.0.exe`.
+2. Rozbalte stažený ZIP a spusťte `Antivir-Setup-<verze>.exe`.
 3. Windows SmartScreen pravděpodobně zobrazí varování „Systém Windows ochránil váš počítač“ –
    program není digitálně podepsaný (certifikát stojí stovky eur ročně). Klikněte na
    **Další informace → Přesto spustit**.
@@ -52,8 +73,13 @@ Antivir (i Defender) by ho měl okamžitě zachytit.
 
 - Detekce podle otisků pozná jen **přesně známé** soubory; nový nebo upravený malware nepozná.
   Proto je důležitý Defender, který používá cloud a analýzu chování.
-- Antivir neběží jako služba jádra systému, takže **nedokáže zabránit** spuštění souboru,
-  jen ho po uložení na disk co nejrychleji zkontroluje a přesune do karantény.
+- Antivir neběží jako ovladač jádra systému (ten Microsoft podepisuje jen velkým výrobcům
+  antivirů), takže **nedokáže zabránit** spuštění souboru – jen ho po uložení na disk co nejrychleji
+  zkontroluje a přesune do karantény. Ze stejného důvodu neumí kontrolovat šifrovaný webový
+  provoz (HTTPS) ani e-maily jako Avast.
+- Ochrana proti ransomwaru reaguje na šifrování až ve chvíli, kdy začne – několik souborů může
+  být zasaženo dřív, než se program pozastaví. Zálohujte důležitá data na disk, který není trvale
+  připojený.
 - Heuristika může výjimečně označit i neškodný skript jako „podezřelý“ – takové soubory se
   automaticky do karantény nepřesouvají, rozhodnete sami.
 
@@ -84,9 +110,16 @@ antivir/
   heuristics.py   heuristická pravidla
   yara_engine.py  YARA pravidla (rules/default.yar)
   defender.py     volání Microsoft Defenderu
-  realtime.py     ochrana v reálném čase (watchdog)
+  realtime.py     souborový štít (watchdog)
+  ransomware.py   ochrana proti ransomwaru (návnady, detekce šifrování, pozastavení procesu)
+  netshield.py    síťový štít (Feodo Tracker, ThreatFox, URLhaus)
+  security_check.py kontrola zabezpečení Windows
+  processes.py    kontrola běžících procesů
+  autoruns.py     programy po spuštění
+  software_updater.py aktualizace aplikací (winget)
+  tools.py        skartovač, kontrola hesla, plánovač, USB štít
   quarantine.py   karanténa
-  gui.py          grafické rozhraní (tkinter + pystray)
+  gui/            grafické rozhraní (tkinter + pystray)
   cli.py          příkazová řádka
 installer/        skript Inno Setup
 ```

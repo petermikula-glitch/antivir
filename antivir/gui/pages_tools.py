@@ -1,0 +1,365 @@
+"""Stránky Nástroje, Aktualizace, Nastavení a Protokol."""
+
+from __future__ import annotations
+
+import logging
+import re
+import tkinter as tk
+from tkinter import filedialog, messagebox, ttk
+
+from .. import APP_NAME, defender, software_updater, tools, winutil
+from ..config import user_rules_dir
+from .common import FONT, GRAY, GREEN, ORANGE, RED, Page, make_tree
+
+log = logging.getLogger(__name__)
+
+DAYS = ["Pondělí", "Úterý", "Středa", "Čtvrtek", "Pátek", "Sobota", "Neděle"]
+MODES = [("off", "Vypnuto"), ("daily", "Denně"), ("weekly", "Týdně")]
+
+
+class ToolsPage(Page):
+    title = "Nástroje"
+
+    def __init__(self, parent, app):
+        super().__init__(parent, app)
+        self.updates: list[software_updater.AppUpdate] | None = None
+        nb = ttk.Notebook(self)
+        nb.pack(fill="both", expand=True, pady=(8, 0))
+        self.nb = nb
+
+        # ------------------------------------------------ aktualizace aplikací
+        tab = ttk.Frame(nb, padding=12)
+        nb.add(tab, text="Aktualizace aplikací")
+        ttk.Label(tab, style="Sub.TLabel", wraplength=800, text=(
+            "Zastaralé programy (prohlížeče, PDF čtečky, Java…) jsou nejčastější cestou, jak se malware dostane "
+            "do počítače. Antivir je najde a aktualizuje pomocí Správce balíčků Windows (winget).")).pack(anchor="w")
+        bar = ttk.Frame(tab)
+        bar.pack(fill="x", pady=8)
+        self.find_btn = ttk.Button(bar, text="Vyhledat aktualizace", style="Big.TButton", command=self.find_updates)
+        self.find_btn.pack(side="left")
+        self.upd_status = ttk.Label(bar, text="")
+        self.upd_status.pack(side="left", padx=10)
+        self.upd_tree = make_tree(tab, [("name", "Aplikace", 340), ("ver", "Nainstalováno", 130),
+                                        ("new", "Nová verze", 130), ("id", "ID", 280)])
+        acts = ttk.Frame(tab)
+        acts.pack(fill="x")
+        ttk.Button(acts, text="Aktualizovat vybrané", command=lambda: self._upgrade(False)).pack(side="left")
+        ttk.Button(acts, text="Aktualizovat vše", command=lambda: self._upgrade(True)).pack(side="left", padx=6)
+
+        # ---------------------------------------------------------- skartovač
+        tab = ttk.Frame(nb, padding=12)
+        nb.add(tab, text="Skartovač souborů")
+        ttk.Label(tab, wraplength=800, justify="left", text=(
+            "Běžné smazání soubor jen „odhodí“ – dá se obnovit speciálními programy. Skartovač nejdřív přepíše "
+            "obsah souboru náhodnými daty a teprve pak ho smaže.\n\n"
+            "Upozornění: na SSD discích a flash discích nelze kvůli jejich konstrukci přepsání 100% zaručit. "
+            "Pro nejvyšší bezpečnost používejte šifrování disku BitLocker.")).pack(anchor="w")
+        row = ttk.Frame(tab)
+        row.pack(anchor="w", pady=10)
+        ttk.Label(row, text="Počet přepisů:").pack(side="left")
+        self.passes = tk.IntVar(value=int(app.settings.get("shred_passes") or 1))
+        ttk.Spinbox(row, from_=1, to=7, width=4, textvariable=self.passes).pack(side="left", padx=6)
+        row = ttk.Frame(tab)
+        row.pack(anchor="w")
+        ttk.Button(row, text="Skartovat soubory…", style="Big.TButton",
+                   command=lambda: self._shred(False)).pack(side="left")
+        ttk.Button(row, text="Skartovat složku…", style="Big.TButton",
+                   command=lambda: self._shred(True)).pack(side="left", padx=6)
+        self.shred_status = ttk.Label(tab, text="", wraplength=800)
+        self.shred_status.pack(anchor="w", pady=10)
+
+        # ------------------------------------------------------- kontrola hesla
+        tab = ttk.Frame(nb, padding=12)
+        nb.add(tab, text="Kontrola hesla")
+        ttk.Label(tab, wraplength=800, justify="left", text=(
+            "Zjistěte, zda se vaše heslo neobjevilo v uniklých databázích hackerů (služba Have I Been Pwned, "
+            "přes 900 milionů uniklých hesel).\n\nHeslo z počítače NIKDY neodchází: odešle se jen prvních "
+            "5 znaků jeho otisku SHA-1 a porovnání proběhne u vás.")).pack(anchor="w")
+        row = ttk.Frame(tab)
+        row.pack(anchor="w", pady=12)
+        self.pwd = tk.StringVar()
+        entry = ttk.Entry(row, textvariable=self.pwd, show="•", width=40, font=(FONT, 11))
+        entry.pack(side="left")
+        entry.bind("<Return>", lambda e: self._check_pwd())
+        ttk.Button(row, text="Zkontrolovat", command=self._check_pwd).pack(side="left", padx=6)
+        self.pwd_result = tk.Label(tab, text="", font=(FONT, 11, "bold"), wraplength=800, justify="left", anchor="w")
+        self.pwd_result.pack(anchor="w", fill="x")
+
+    # ---------------------------------------------------------- aktualizace
+    def find_updates(self) -> None:
+        if not software_updater.winget_path():
+            self.upd_status.configure(text="Správce balíčků winget není k dispozici (nainstalujte „Instalační "
+                                           "služba aplikace“ z Microsoft Store).", foreground=RED)
+            return
+        self.find_btn.configure(state="disabled")
+        self.upd_status.configure(text="Hledám… (může trvat i minutu)", foreground="")
+
+        def done(updates):
+            self.find_btn.configure(state="normal")
+            self.set_updates(updates)
+
+        def error(exc):
+            self.find_btn.configure(state="normal")
+            self.upd_status.configure(text=f"Chyba: {exc}", foreground=RED)
+
+        self.app.run_bg(software_updater.list_updates, done, error)
+
+    def set_updates(self, updates: list[software_updater.AppUpdate]) -> None:
+        self.updates = updates
+        self.upd_tree.delete(*self.upd_tree.get_children())
+        for i, u in enumerate(updates):
+            self.upd_tree.insert("", "end", iid=str(i), values=(u.name, u.version, u.available, u.id))
+        self.upd_status.configure(text=f"K aktualizaci: {len(updates)} aplikací" if updates else
+                                  "Všechny aplikace jsou aktuální.", foreground=ORANGE if updates else GREEN)
+
+    def _upgrade(self, all_: bool) -> None:
+        if not software_updater.winget_path():
+            return
+        ids = None
+        if not all_:
+            sel = [self.updates[int(i)] for i in self.upd_tree.selection()] if self.updates else []
+            if not sel:
+                messagebox.showinfo(APP_NAME, "Vyberte aplikace v seznamu.")
+                return
+            if any(not u.id_complete for u in sel):
+                messagebox.showinfo(APP_NAME, "U některých aplikací je ID zkrácené – použijte „Aktualizovat vše“.")
+                return
+            ids = [u.id for u in sel]
+        software_updater.upgrade(ids)
+        self.upd_status.configure(text="Aktualizace běží v samostatném okně. Po dokončení klikněte na "
+                                       "„Vyhledat aktualizace“.", foreground=GRAY)
+
+    # ----------------------------------------------------------- skartovač
+    def _shred(self, folder: bool) -> None:
+        if folder:
+            d = filedialog.askdirectory(title="Vyberte složku ke skartování")
+            paths = [d] if d else []
+        else:
+            paths = list(filedialog.askopenfilenames(title="Vyberte soubory ke skartování"))
+        if not paths:
+            return
+        what = paths[0] if len(paths) == 1 else f"{len(paths)} souborů"
+        if not messagebox.askyesno(APP_NAME, f"Nevratně skartovat {what}?\n\nTuto akci NELZE vrátit.",
+                                   icon="warning"):
+            return
+        try:
+            passes = max(1, min(7, int(self.passes.get())))
+        except (tk.TclError, ValueError):
+            passes = 1
+        self.app.settings.set("shred_passes", passes)
+        self.shred_status.configure(text="Skartuji…", foreground="")
+
+        def done(result):
+            n, errors = result
+            text = f"Skartováno souborů: {n}."
+            if errors:
+                text += " Nepodařilo se: " + "; ".join(errors[:5])
+            self.shred_status.configure(text=text, foreground=RED if errors else GREEN)
+
+        self.app.run_bg(lambda: tools.shred_paths(paths, passes), done)
+
+    # --------------------------------------------------------- heslo
+    def _check_pwd(self) -> None:
+        pwd = self.pwd.get()
+        if not pwd:
+            return
+        self.pwd.set("")
+        self.pwd_result.configure(text="Ověřuji…", fg=GRAY)
+
+        def done(count):
+            if count:
+                self.pwd_result.configure(fg=RED, text=(
+                    f"✖ Toto heslo se objevilo v únicích dat {count:,}×.\n".replace(",", " ")
+                    + "Nepoužívejte ho! Změňte ho všude, kde ho máte, a používejte správce hesel."))
+            else:
+                self.pwd_result.configure(fg=GREEN, text="✔ Heslo nebylo nalezeno v žádném známém úniku.")
+
+        def error(exc):
+            self.pwd_result.configure(fg=RED, text=f"Ověření se nepodařilo: {exc}")
+
+        self.app.run_bg(lambda: tools.pwned_count(pwd), done, error)
+
+
+class UpdatePage(Page):
+    title = "Aktualizace"
+    subtitle = ("Databáze virů (MalwareBazaar) a seznamy nebezpečných adres (Feodo Tracker, ThreatFox, URLhaus) "
+                "z projektu abuse.ch. Rychlá aktualizace stáhne novinky z posledních 48 hodin, úplná celou "
+                "databázi virů (stovky MB).")
+
+    def __init__(self, parent, app):
+        super().__init__(parent, app)
+        self.info = ttk.Label(self, text="", font=(FONT, 10), justify="left")
+        self.info.pack(anchor="w")
+        row = ttk.Frame(self)
+        row.pack(anchor="w", pady=10)
+        self.btn = ttk.Button(row, text="Aktualizovat", style="Big.TButton", command=lambda: app.update_all())
+        self.btn.pack(side="left")
+        self.full_btn = ttk.Button(row, text="Úplná aktualizace", style="Big.TButton",
+                                   command=lambda: app.update_all(full=True))
+        self.full_btn.pack(side="left", padx=6)
+        self.progress = ttk.Label(self, text="", wraplength=820)
+        self.progress.pack(anchor="w")
+        self.auto_var = tk.BooleanVar(value=bool(app.settings.get("auto_update")))
+        ttk.Checkbutton(self, text="Aktualizovat automaticky (každých 12 hodin)", variable=self.auto_var,
+                        command=lambda: app.settings.set("auto_update", self.auto_var.get())).pack(anchor="w", pady=8)
+        ttk.Label(self, text="Auth-Key pro abuse.ch (zdarma na auth.abuse.ch, vyžadováno při chybě 401/403):"
+                  ).pack(anchor="w", pady=(10, 2))
+        key_row = ttk.Frame(self)
+        key_row.pack(anchor="w")
+        self.key_var = tk.StringVar(value=app.settings.get("abusech_auth_key") or "")
+        ttk.Entry(key_row, textvariable=self.key_var, width=60, show="•").pack(side="left")
+        ttk.Button(key_row, text="Uložit", command=lambda: app.settings.set(
+            "abusech_auth_key", self.key_var.get().strip())).pack(side="left", padx=6)
+        ttk.Separator(self).pack(fill="x", pady=14)
+        self.engines = ttk.Label(self, text="", justify="left")
+        self.engines.pack(anchor="w")
+        ttk.Button(self, text="Znovu načíst YARA pravidla", command=self._reload).pack(anchor="w", pady=6)
+
+    def on_show(self):
+        self.refresh()
+
+    def refresh(self) -> None:
+        e = self.app.engine
+        bl = e.blocklist
+        self.info.configure(text=(
+            f"Signatur virů: {e.sigdb.count():,}   •   Aktualizováno: {e.sigdb.get_meta('last_update') or 'nikdy'}\n"
+            f"Nebezpečných IP adres: {len(bl.ips):,}   •   Domén: {len(bl.domains):,}   •   "
+            f"Aktualizováno: {bl.updated or 'nikdy'}").replace(",", " "))
+        y = e.yara
+        self.engines.configure(text=(
+            f"YARA pravidla: {'aktivní (' + str(len(y.rule_files)) + ' souborů)' if y.available else 'nedostupná – ' + str(y.error)}\n"
+            f"Vlastní pravidla vkládejte do: {user_rules_dir()}\n"
+            f"Microsoft Defender (druhý názor): {'dostupný' if defender.available() else 'nenalezen'}"))
+
+    def set_busy(self, busy: bool) -> None:
+        state = "disabled" if busy else "normal"
+        self.btn.configure(state=state)
+        self.full_btn.configure(state=state)
+
+    def set_progress(self, text: str) -> None:
+        self.progress.configure(text=text)
+
+    def _reload(self):
+        self.app.engine.reload_rules()
+        self.refresh()
+        log.info("YARA pravidla znovu načtena (%d souborů)", len(self.app.engine.yara.rule_files))
+
+
+class SettingsPage(Page):
+    title = "Nastavení"
+
+    def __init__(self, parent, app):
+        super().__init__(parent, app)
+        s = app.settings
+        self.vars: dict[str, tk.Variable] = {}
+
+        def check(parent, key, text):
+            var = tk.BooleanVar(value=bool(s.get(key)))
+            self.vars[key] = var
+            ttk.Checkbutton(parent, text=text, variable=var,
+                            command=lambda: s.set(key, var.get())).pack(anchor="w", pady=2)
+
+        cols = ttk.Frame(self)
+        cols.pack(fill="both", expand=True, pady=(8, 0))
+        left = ttk.Frame(cols)
+        left.pack(side="left", fill="both", expand=True)
+        right = ttk.Frame(cols)
+        right.pack(side="left", fill="both", expand=True, padx=(20, 0))
+
+        ttk.Label(left, text="Detekce", font=(FONT, 11, "bold")).pack(anchor="w", pady=(0, 4))
+        check(left, "auto_quarantine", "Škodlivé soubory automaticky přesunout do karantény")
+        check(left, "use_heuristics", "Heuristická analýza (podvodné názvy, podezřelé skripty)")
+        check(left, "use_yara", "Detekce pomocí YARA pravidel")
+        check(left, "scan_archives", "Kontrolovat obsah ZIP archivů")
+        check(left, "scan_only_risky", "Skenovat jen rizikové typy souborů (rychlejší)")
+        check(left, "defender_realtime", "Souborový štít ověřuje programy i Microsoft Defenderem")
+        check(left, "defender_on_scan", "Skenování ověřuje programy i Defenderem (pomalé)")
+        row = ttk.Frame(left)
+        row.pack(anchor="w", pady=6)
+        ttk.Label(row, text="Max. velikost kontrolovaného souboru (MB):").pack(side="left")
+        self.size_var = tk.IntVar(value=int(s.get("max_file_size_mb")))
+        sp = ttk.Spinbox(row, from_=1, to=2000, width=6, textvariable=self.size_var, command=self._save_size)
+        sp.pack(side="left", padx=6)
+        sp.bind("<FocusOut>", lambda e: self._save_size())
+
+        ttk.Label(left, text="Výjimky (nekontrolované složky):", font=(FONT, 11, "bold")).pack(anchor="w", pady=(12, 2))
+        from .common import folder_list
+
+        folder_list(left, s.get("exclusions"), lambda items: s.set("exclusions", items),
+                    add_title="Vyberte složku, která se nebude kontrolovat", height=4)
+
+        ttk.Label(right, text="Plánované skenování", font=(FONT, 11, "bold")).pack(anchor="w", pady=(0, 4))
+        row = ttk.Frame(right)
+        row.pack(anchor="w")
+        self.mode = ttk.Combobox(row, state="readonly", width=10, values=[m[1] for m in MODES])
+        self.mode.current([m[0] for m in MODES].index(s.get("scheduled_scan") or "off"))
+        self.mode.pack(side="left")
+        self.day = ttk.Combobox(row, state="readonly", width=10, values=DAYS)
+        self.day.current(int(s.get("scheduled_day")) % 7)
+        self.day.pack(side="left", padx=6)
+        ttk.Label(row, text="v").pack(side="left")
+        self.time = tk.StringVar(value=s.get("scheduled_time"))
+        ttk.Entry(row, textvariable=self.time, width=6).pack(side="left", padx=6)
+        ttk.Button(row, text="Uložit", command=self._save_schedule).pack(side="left")
+        ttk.Label(right, text="Spustí rychlý sken. Počítač musí být zapnutý a Antivir spuštěný.",
+                  style="Sub.TLabel", wraplength=360).pack(anchor="w")
+
+        ttk.Label(right, text="Ostatní", font=(FONT, 11, "bold")).pack(anchor="w", pady=(16, 4))
+        check(right, "dnd_mode", "Režim nerušit (hry, filmy, prezentace)")
+        ttk.Label(right, text="Při aplikaci na celou obrazovku se běžná oznámení nezobrazí. "
+                  "Vážné hrozby se ukážou vždy.", style="Sub.TLabel", wraplength=360).pack(anchor="w")
+        if winutil.autostart_supported():
+            self.autostart_var = tk.BooleanVar(value=winutil.get_autostart())
+            ttk.Checkbutton(right, text="Spouštět Antivir po přihlášení do Windows", variable=self.autostart_var,
+                            command=self._toggle_autostart).pack(anchor="w", pady=2)
+
+    def _save_size(self) -> None:
+        try:
+            value = max(1, int(self.size_var.get()))
+        except (tk.TclError, ValueError):
+            return
+        self.app.settings.set("max_file_size_mb", value)
+
+    def _save_schedule(self) -> None:
+        t = self.time.get().strip()
+        if not re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", t):
+            messagebox.showerror(APP_NAME, "Zadejte čas ve tvaru HH:MM, např. 12:00.")
+            return
+        s = self.app.settings
+        s.set("scheduled_scan", MODES[self.mode.current()][0])
+        s.set("scheduled_day", self.day.current())
+        s.set("scheduled_time", t)
+        import time as _t
+
+        s.set("last_scheduled_scan", _t.time())  # nový plán platí od teď
+        self.app.pages["overview"].refresh()
+        messagebox.showinfo(APP_NAME, "Plán skenování uložen.")
+
+    def _toggle_autostart(self) -> None:
+        try:
+            winutil.set_autostart(self.autostart_var.get())
+        except OSError as exc:
+            messagebox.showerror(APP_NAME, f"Nelze změnit automatické spuštění: {exc}")
+
+
+class LogPage(Page):
+    title = "Protokol"
+
+    def __init__(self, parent, app):
+        super().__init__(parent, app)
+        frame = ttk.Frame(self)
+        frame.pack(fill="both", expand=True, pady=(8, 0))
+        self.text = tk.Text(frame, state="disabled", wrap="none", font=("Consolas", 9), relief="solid",
+                            borderwidth=1)
+        sb = ttk.Scrollbar(frame, orient="vertical", command=self.text.yview)
+        self.text.configure(yscrollcommand=sb.set)
+        self.text.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+
+    def append(self, line: str) -> None:
+        self.text.configure(state="normal")
+        self.text.insert("end", line + "\n")
+        if int(self.text.index("end-1c").split(".")[0]) > 3000:
+            self.text.delete("1.0", "1000.0")
+        self.text.see("end")
+        self.text.configure(state="disabled")

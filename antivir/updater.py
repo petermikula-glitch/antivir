@@ -92,3 +92,8 @@ def update_signatures(
     sigdb.set_meta("last_update", time.strftime("%Y-%m-%d %H:%M:%S"))
     log.info("Aktualizace dokončena: přidáno %d nových signatur", added)
     return added
+
+
+def update_network_lists(blocklist, auth_key: str = "", progress: ProgressFn | None = None) -> int:
+    """Aktualizuje seznamy nebezpečných IP adres a domén pro síťový štít."""
+    return blocklist.update(lambda url, dest: _download(url, dest, auth_key), progress)

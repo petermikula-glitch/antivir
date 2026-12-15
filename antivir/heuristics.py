@@ -107,3 +107,15 @@ def check_script(path: str, data: bytes) -> list[Finding]:
     if score >= SCRIPT_THRESHOLD:
         return [Finding(SUSPICIOUS, "heuristika", "podezřelý skript: " + ", ".join(reasons[:4]))]
     return []
+
+
+AUTORUN_RE = re.compile(rb"^\s*(open|shellexecute|shell\\[^\\]+\\command)\s*=", re.I | re.M)
+
+
+def check_autorun_inf(path: str, data: bytes) -> list[Finding]:
+    """autorun.inf, který se snaží spustit program (typické pro viry na USB discích)."""
+    if PurePath(path).name.lower() != "autorun.inf":
+        return []
+    if AUTORUN_RE.search(data[:65536]):
+        return [Finding(SUSPICIOUS, "heuristika", "autorun.inf se pokouší spustit program")]
+    return []

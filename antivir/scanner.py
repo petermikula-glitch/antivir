@@ -22,6 +22,7 @@ from .heuristics import (
     SCRIPT_EXT,
     SUSPICIOUS,
     Finding,
+    check_autorun_inf,
     check_name,
     check_script,
 )
@@ -93,6 +94,7 @@ class Scanner:
         if self.settings.get("use_heuristics"):
             findings += check_name(display_path)
             findings += check_script(display_path, data)
+            findings += check_autorun_inf(display_path, data)
         if self.yara is not None and self.settings.get("use_yara"):
             findings += self.yara.match(data)
         return findings, sha
