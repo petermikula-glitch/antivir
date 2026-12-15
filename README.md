@@ -70,8 +70,9 @@ python -m antivir quarantine list
 ```
 
 Sestavení instalátoru probíhá automaticky přes GitHub Actions (`.github/workflows/build.yml`):
-PyInstaller vytvoří `Antivir.exe`, Inno Setup z něj udělá instalátor. Nová verze se vydá
-vytvořením tagu, např. `git tag v1.0.0 && git push origin v1.0.0`.
+PyInstaller vytvoří `Antivir.exe`, Inno Setup z něj udělá instalátor. Novou verzi vydáte na
+GitHubu v **Releases → Draft a new release** (nový tag např. `v1.0.0`) → **Publish release**;
+workflow pak instalátor sestaví a sám ho k vydání přiloží (trvá asi 5 minut).
 
 ### Struktura
 

@@ -3,7 +3,8 @@ name: Sestavení pro Windows
 on:
   push:
     branches: [main, "claude/**"]
-    tags: ["v*"]
+  release:
+    types: [published]
   pull_request:
   workflow_dispatch:
 
@@ -67,8 +68,8 @@ jobs:
             dist/Antivir-Setup-*.exe
             dist/Antivir-portable-*.zip
 
-      - name: Vydání (jen pro tagy v*)
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Přiložení souborů k vydání
+        if: github.event_name == 'release'
         uses: softprops/action-gh-release@v2
         with:
           files: |
