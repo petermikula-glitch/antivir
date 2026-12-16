@@ -89,3 +89,16 @@ def test_native_is_fast():
     start = time.monotonic()
     winutil.get_signatures(files)
     assert time.monotonic() - start < 5
+
+
+@win
+def test_zz_diag_powershell():  # DOČASNÉ – diagnostika PowerShellu na CI
+    from antivir import winutil
+
+    f = _system_files()[0]
+    out = []
+    for param in ("FilePath", "LiteralPath"):
+        rc, text = winutil.run_powershell(
+            f"Get-AuthenticodeSignature -{param} @('{f}') | ForEach-Object {{ $_.Path + '|' + [string]$_.Status }}")
+        out.append(f"{param}: rc={rc} out={text.strip()[:300]!r}")
+    assert False, " ;; ".join(out)

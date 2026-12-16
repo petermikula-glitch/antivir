@@ -41,6 +41,10 @@ class Engine:
         self.yara = YaraEngine(self.rule_dirs(), data_dir() / "cache" / "yara_rules.yarc")
         self.scan_cache = ScanCache(data_dir() / "cache" / "scancache.db")
         self.scanner = Scanner(self.settings, self.sigdb, self.yara, cache=self.scan_cache)
+        from .drivers import DriverList
+
+        self.drivers = DriverList(data_dir() / "vulnerable_drivers.json")
+        self.scanner.drivers = self.drivers
         try:
             self.scan_cache.prune(self.scanner.generation())
         except Exception as exc:  # poškozená mezipaměť nesmí zastavit program
