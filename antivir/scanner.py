@@ -80,6 +80,50 @@ class ScanResult:
 
 
 @dataclass
+class ScanProgress:
+    percent: int | None      # None = celkový počet souborů se ještě počítá
+    rate: float              # souborů za sekundu
+    remaining: float | None  # odhad zbývajících sekund (None = zatím nelze odhadnout)
+
+
+def scan_progress(done: int, total: int | None, elapsed: float) -> ScanProgress:
+    """Procenta, rychlost a odhad zbývajícího času probíhajícího skenu.
+    Do dokončení ukazuje nejvýš 99 % (soubory mohou během skenu přibývat)."""
+    rate = done / elapsed if elapsed > 0 else 0.0
+    if total is None or total <= 0:
+        return ScanProgress(None, rate, None)
+    total = max(total, done)
+    percent = min(99, int(done * 100 / total))
+    remaining = None
+    if elapsed >= 3 and done >= 20 and rate > 0:
+        remaining = (total - done) / rate
+    return ScanProgress(percent, rate, remaining)
+
+
+def format_remaining(seconds: float | None) -> str:
+    """„zbývá asi 5 min“ – zaokrouhleně, aby odhad zbytečně neskákal."""
+    if seconds is None:
+        return ""
+    if seconds < 50:
+        return "zbývá méně než minuta"
+    minutes = int(round(seconds / 60))
+    if minutes < 60:
+        return f"zbývá asi {minutes} min"
+    hours, minutes = divmod(minutes, 60)
+    minutes = int(round(minutes / 10) * 10) % 60
+    return f"zbývá asi {hours} h {minutes} min" if minutes else f"zbývá asi {hours} h"
+
+
+def short_path(path: str, limit: int = 70) -> str:
+    """Zkrátí dlouhou cestu uprostřed: C:\\Users\\…\\Downloads\\složka."""
+    if len(path) <= limit:
+        return path
+    keep = limit - 1
+    head = keep // 3
+    return path[:head] + "…" + path[-(keep - head):]
+
+
+@dataclass
 class ScanSummary:
     files_scanned: int = 0
     threats: list[ScanResult] = field(default_factory=list)

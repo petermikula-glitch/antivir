@@ -352,7 +352,7 @@ class UpdatePage(Page):
                  "YARA Forge: " + ("zatím nestaženo – klikněte na Aktualizovat\n"
                                    if self.app.settings.get("yara_forge_enabled") else "vypnuto\n"))
         self.engines.configure(text=(
-            f"YARA pravidla: {'aktivní (' + str(len(y.rule_files)) + ' souborů)' if y.available else 'nedostupná – ' + str(y.error)}\n"
+            f"YARA pravidla: {yara_state(y)}\n"
             + forge +
             f"Vlastní pravidla vkládejte do: {user_rules_dir()}\n"
             f"Microsoft Defender (druhý názor): {'dostupný' if defender.available() else 'nenalezen'}"))
@@ -538,6 +538,9 @@ class SettingsPage(Page):
             self.norun_var = tk.BooleanVar(value=hardening.run_dialog_disabled())
             ttk.Checkbutton(adv, text="Vypnout okno Spustit (Win+R)", variable=self.norun_var,
                             command=self._toggle_norun).pack(anchor="w", pady=2)
+            self.autoplay_var = tk.BooleanVar(value=hardening.autoplay_disabled() is True)
+            ttk.Checkbutton(adv, text="Vypnout automatické přehrávání (AutoPlay) flash disků a telefonů",
+                            variable=self.autoplay_var, command=self._toggle_autoplay).pack(anchor="w", pady=2)
             ttk.Label(adv, style="Sub.TLabel", wraplength=760, text=(
                 "Podvod ClickFix („ověřte, že nejste robot“, falešná aktualizace Windows) navádí stisknout Win+R a "
                 "vložit příkaz. Bez okna Spustit to nejde; programy dál spustíte z nabídky Start. Změny platí jen "
@@ -678,11 +681,26 @@ class SettingsPage(Page):
             messagebox.showerror(APP_NAME, f"Nastavení se nepodařilo změnit: {exc}")
         self.norun_var.set(hardening.run_dialog_disabled())
 
+    def _toggle_autoplay(self) -> None:
+        from .. import hardening
+
+        try:
+            hardening.set_autoplay_disabled(self.autoplay_var.get())
+        except OSError as exc:
+            messagebox.showerror(APP_NAME, f"Nastavení se nepodařilo změnit: {exc}")
+        self.autoplay_var.set(hardening.autoplay_disabled() is True)
+
     def _toggle_autostart(self) -> None:
         try:
             winutil.set_autostart(self.autostart_var.get())
         except OSError as exc:
             messagebox.showerror(APP_NAME, f"Nelze změnit automatické spuštění: {exc}")
+
+
+def yara_state(y) -> str:
+    if getattr(y, "loading", False):
+        return "načítají se…"
+    return f"aktivní ({len(y.rule_files)} souborů)" if y.available else f"nedostupná – {y.error}"
 
 
 class LogPage(Page):

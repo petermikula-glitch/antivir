@@ -329,7 +329,9 @@ class SystemGuard:
                 detail = f"{v['browser']} ({v['profile']}): {v['name']} {v.get('version', '')}\nOprávnění: {perms}"
                 if v.get("reasons"):
                     detail += "\nPozor: " + ", ".join(v["reasons"])
-                alerts.append(SysAlert("extension", f"Nové rozšíření v prohlížeči {v['browser']}: {v['name']}",
+                title = ("Škodlivé rozšíření v prohlížeči" if v.get("listed") == "malicious"
+                         else "Nové rozšíření v prohlížeči")
+                alerts.append(SysAlert("extension", f"{title} {v['browser']}: {v['name']}",
                                        detail, path=v.get("path"), data={"key": key, "value": v, "new": True}))
                 continue
             gained = sorted(set(v.get("perms") or []) - set(old[key].get("perms") or []))
@@ -437,7 +439,7 @@ def snapshot_extensions() -> dict[str, dict]:
         out[f"{e.browser}|{e.profile}|{e.id}"] = {
             "browser": e.browser, "profile": e.profile, "id": e.id, "name": e.name, "version": e.version,
             "perms": sorted(e.permissions), "risk": e.risk, "reasons": list(e.reasons), "source": e.source,
-            "path": e.path}
+            "path": e.path, "listed": getattr(e, "listed", "")}
     return out
 
 

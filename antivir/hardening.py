@@ -4,6 +4,7 @@
    nebo v mshta, ale v Poznámkovém bloku. Tyto typy souborů běžný uživatel nespouští – zato je
    posílají útočníci v přílohách a falešné „aktualizace Windows“ spouštějí škodlivý kód přes mshta.
 2. Volitelně vypne okno Spustit (Win+R), do kterého podvod ClickFix navádí vložit příkaz.
+3. Automatické přehrávání (AutoPlay): po připojení flash disku Windows nenabízí rovnou spustit jeho obsah.
 
 Vše se zapisuje jen do větve aktuálního uživatele (HKCU, bez práv správce) a jde to vrátit.
 """
@@ -24,6 +25,8 @@ MARK = "AntivirSafeOpen"
 CLASSES = r"Software\Classes"
 USER_CHOICE = r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{}\UserChoice"
 POLICY = r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer"
+AUTOPLAY = r"Software\Microsoft\Windows\CurrentVersion\Explorer\AutoplayHandlers"
+DRIVE_REMOVABLE = 0x04  # bit hodnoty NoDriveTypeAutoRun pro vyměnitelné disky
 
 
 def _read(hive, key: str, value: str = ""):
@@ -189,3 +192,31 @@ def set_run_dialog_disabled(disabled: bool) -> None:
     except Exception:
         pass
     log.info("Okno Spustit (Win+R): %s", "zakázáno" if disabled else "povoleno")
+
+
+# ------------------------------------------------------- automatické přehrávání
+def autoplay_off(disable_autoplay, no_drive_user, no_drive_machine) -> bool:
+    """Je AutoPlay pro flash disky vypnuté? (přepínač v Nastavení nebo zásada NoDriveTypeAutoRun)"""
+    if disable_autoplay == 1:
+        return True
+    return any(isinstance(v, int) and v & DRIVE_REMOVABLE for v in (no_drive_user, no_drive_machine))
+
+
+def autoplay_disabled() -> bool | None:
+    """True = vypnuto, False = zapnuto, None = nelze zjistit (jiný systém než Windows)."""
+    if not IS_WINDOWS:
+        return None
+    import winreg
+
+    return autoplay_off(_read(winreg.HKEY_CURRENT_USER, AUTOPLAY, "DisableAutoplay"),
+                        _read(winreg.HKEY_CURRENT_USER, POLICY, "NoDriveTypeAutoRun"),
+                        _read(winreg.HKEY_LOCAL_MACHINE, POLICY, "NoDriveTypeAutoRun"))
+
+
+def set_autoplay_disabled(disabled: bool) -> None:
+    """Stejné jako přepínač Nastavení → Bluetooth a zařízení → Automatické přehrávání (jen tento uživatel)."""
+    import winreg
+
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, AUTOPLAY) as k:
+        winreg.SetValueEx(k, "DisableAutoplay", 0, winreg.REG_DWORD, 1 if disabled else 0)
+    log.info("Automatické přehrávání: %s", "vypnuto" if disabled else "zapnuto")

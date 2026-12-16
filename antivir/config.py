@@ -197,6 +197,8 @@ DEFAULTS: dict = {
     "credential_guard": True,        # neznámé programy sahající na hesla a cookies prohlížečů
     "credential_trusted": [],
     "extension_watch": True,         # nová rozšíření prohlížečů a nová oprávnění
+    "ext_alerted": [],               # škodlivá rozšíření, na která už Antivir upozornil
+    "ui_last_seen": 0.0,             # kdy uživatel naposledy zavřel okno (souhrn „Zatímco jste byli pryč“)
     "usb_trap_fix": True,            # past se zástupci na flash discích
     "scan_memory": True,             # YARA v paměti nepodepsaných procesů
     "self_protect": True,            # hlídací úloha: znovu spustit Antivir, když ho něco ukončí

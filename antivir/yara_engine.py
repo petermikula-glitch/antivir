@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import threading
 from pathlib import Path
 
 from .heuristics import MALWARE, SUSPICIOUS, Finding
@@ -39,21 +40,46 @@ def severity_for(rule: str, meta: dict) -> str:
     return SUSPICIOUS
 
 
+_LOAD_LOCK = threading.Lock()  # načítání na pozadí a ruční znovunačtení se nesmí překrývat
+LOAD_WAIT = 120  # jak dlouho nejvýš čeká kontrola souboru na pravidla načítaná na pozadí (s)
+
+
 class YaraEngine:
-    def __init__(self, rule_dirs: list[Path], cache_path: Path | None = None):
+    loading = False  # pravidla se načítají na pozadí
+
+    def __init__(self, rule_dirs: list[Path], cache_path: Path | None = None, background: bool = False):
+        """`background=True`: pravidla se načtou ve vlákně (rychlejší start programu); otisk pravidel
+        je známý hned, kontroly souborů na načtení počkají."""
         self.rules = None
         self.rule_files: list[str] = []
         self.error: str | None = None
         self.cache_path = cache_path
         self.fingerprint = ""
+        self.loading = False
+        self._ready = threading.Event()
         if yara is None:
             self.error = "balíček yara-python není nainstalován"
+            self._ready.set()
             return
-        self.reload(rule_dirs)
+        if background:
+            self.loading = True
+            self.fingerprint = self._fingerprint(self._rule_files(rule_dirs))[:16]
+            threading.Thread(target=self.reload, args=(rule_dirs,), daemon=True, name="yara-load").start()
+        else:
+            self.reload(rule_dirs)
 
     @property
     def available(self) -> bool:
-        return self.rules is not None
+        """Pravidla jsou načtená, nebo se právě načítají (kontrola souboru na ně počká)."""
+        return self.rules is not None or self.loading
+
+    def wait_ready(self, timeout: float = LOAD_WAIT) -> bool:
+        return self._ready.wait(timeout)
+
+    @staticmethod
+    def _rule_files(rule_dirs: list[Path]) -> list[Path]:
+        return [f for d in rule_dirs if d.is_dir() for f in sorted(d.iterdir())
+                if f.suffix.lower() in (".yar", ".yara")]
 
     @staticmethod
     def _fingerprint(files: list[Path]) -> str:
@@ -95,8 +121,18 @@ class YaraEngine:
     def reload(self, rule_dirs: list[Path]) -> None:
         if yara is None:
             return
-        files = [f for d in rule_dirs if d.is_dir() for f in sorted(d.iterdir())
-                 if f.suffix.lower() in (".yar", ".yara")]
+        try:
+            with _LOAD_LOCK:
+                self._reload(rule_dirs)
+        except Exception as exc:
+            self.error = str(exc)
+            log.error("Načtení YARA pravidel selhalo: %s", exc)
+        finally:
+            self.loading = False
+            self._ready.set()
+
+    def _reload(self, rule_dirs: list[Path]) -> None:
+        files = self._rule_files(rule_dirs)
         fingerprint = self._fingerprint(files)
         self.fingerprint = fingerprint[:16]
         if self._load_cache(fingerprint, files):
@@ -128,6 +164,8 @@ class YaraEngine:
     def match_process(self, pid: int, timeout: int = 20) -> list[Finding]:
         """Prohledá paměť běžícího procesu (malware, který žije jen v paměti). Nálezy jsou vždy jen
         „podezřelé“ – v paměti bývají i cizí data (stažené stránky, texty)."""
+        if self.loading:
+            self.wait_ready()
         if self.rules is None:
             return []
         try:
@@ -143,6 +181,8 @@ class YaraEngine:
         return findings
 
     def match(self, data: bytes) -> list[Finding]:
+        if self.loading:
+            self.wait_ready()
         if self.rules is None:
             return []
         try:

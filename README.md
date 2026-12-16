@@ -38,6 +38,7 @@ Jednoduchý antivirový program pro Windows s grafickým rozhraním v češtině
 | **Archivy a obrazy disku** | Kontroluje i soubory uvnitř archivů ZIP, 7z a RAR (RAR pomocí `tar.exe` z Windows 10/11) a obrazů disku ISO/IMG, včetně vnořených archivů. Obraz disku se zástupcem nebo skriptem označí jako podezřelý. U archivů s heslem zkontroluje aspoň názvy souborů. |
 | **Paměť procesů** | Při kontrole procesů prohledá pravidly YARA i paměť nepodepsaných programů – najde malware, který běží jen v paměti. |
 | **Zneužitelné ovladače** | Otisky ovladačů, které útočníci nahrávají, aby z jádra vypnuli antivirus (seznam [LOLDrivers](https://www.loldrivers.io), týdenní aktualizace). Takový ovladač se označí i s platným podpisem; Kontrola zabezpečení ukáže nainstalované a umí je zakázat. |
+| **Škodlivá rozšíření prohlížečů** | Nainstalovaná rozšíření Chrome, Edge a dalších prohlížečů porovná s veřejnou databází přes 9 000 škodlivých rozšíření ([chrome-mal-ids](https://github.com/The-Privacy-Commons-Institute/chrome-mal-ids), licence CC BY 4.0, týdenní aktualizace). Najde i rozšíření, které bylo dlouho neškodné a zezlovělo až aktualizací. |
 | **Vysvětlení nálezu** | Tlačítko **Proč?** u výsledků skenu i v karanténě vysvětlí, co soubor označilo, jak jisté to je a co udělat. Z karantény lze soubor obnovit a rovnou přidat do výjimek. |
 | **Makra v Office** | Rozebere makra VBA a Excel 4.0 v dokumentech Word, Excel a PowerPoint (oletools). Makro, které se samo spouští a stahuje nebo spouští programy, označí jako škodlivé; pozná i skrytý upravený kód (VBA stomping). |
 
@@ -68,7 +69,7 @@ za zbytečné až rizikové.
 | Funkce | Popis |
 |---|---|
 | **Inteligentní kontrola** | Jedním kliknutím: soubory, běžící procesy, programy po spuštění, zabezpečení Windows, zastaralé aplikace a nepotřebné soubory. |
-| **Prohlížeče a síť** | Kontrola „únosu“: přesměrování v souboru hosts, proxy, podvržené DNS servery, rozšíření a domovské stránky vnucené zásadami, neobvyklý vyhledávač, upravení zástupci prohlížečů. Seznam rozšíření všech prohlížečů s hodnocením rizika. |
+| **Prohlížeče a síť** | Kontrola „únosu“: přesměrování v souboru hosts, proxy, podvržené DNS servery, rozšíření a domovské stránky vnucené zásadami, neobvyklý vyhledávač, upravení zástupci prohlížečů. Seznam rozšíření všech prohlížečů s hodnocením rizika; rozšíření z databáze škodlivých se zvýrazní a Antivir na ně upozorní. |
 | **Domácí síť** | Najde zařízení ve vaší místní síti (router, telefony, tiskárny, kamery, NAS…) a upozorní na nebezpečně otevřené služby – Telnet, FTP, VNC, vzdálenou plochu, vzdálenou správu routeru TR-069. |
 | **Bezpečné DNS** | Jedním kliknutím přepne DNS na Quad9 nebo Cloudflare, které blokují škodlivé a podvodné domény pro všechny programy. Ve Windows 11 se dotazy navíc šifrují (DNS over HTTPS). Původní nastavení jde vrátit. |
 | **Izolované spuštění** | Nedůvěryhodný program spustí ve Windows Sandbox – jednorázovém odděleném Windows bez přístupu k vašim souborům a bez internetu; po zavření se vše smaže (Windows Pro/Enterprise/Education). |
@@ -241,7 +242,8 @@ antivir/
   authenticode.py rychlé ověření podpisu přes WinVerifyTrust (ctypes)
   explain.py      srozumitelné vysvětlení nálezu („Proč?“)
   phishing.py     podvodné přílohy SVG a HTML (přesměrování, formuláře, HTML smuggling)
-  hardening.py    zpevnění proti ClickFix (skripty v Poznámkovém bloku, okno Spustit)
+  hardening.py    zpevnění Windows (skripty v Poznámkovém bloku, okno Spustit, automatické přehrávání)
+  extlist.py      databáze škodlivých rozšíření prohlížečů (chrome-mal-ids) a kontrola nainstalovaných
   power.py        šetrný režim (baterie, nečinnost počítače)
   motw.py         značka „Mark of the Web“ u stažených souborů
   toast.py        nativní oznámení Windows s tlačítky (adresa antivir:)

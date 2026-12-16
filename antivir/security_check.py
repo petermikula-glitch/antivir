@@ -168,6 +168,8 @@ def gather(app_updates: list | None = None) -> dict:
     data["backup"] = backup_status()
     data["vuln_drivers"] = _vulnerable_drivers()
     data["scripts"] = _script_status()
+    data["bad_extensions"] = _bad_extensions()
+    data["autoplay"] = _autoplay_status()
     data["wifi"] = _wifi()
     if app_updates is None:
         try:
@@ -188,6 +190,29 @@ def _vulnerable_drivers() -> list[dict] | None:
     try:
         return [{"name": h.name, "path": h.path, "service": h.service, "category": h.category}
                 for h in drivers.check_installed(dlist)]
+    except Exception:
+        return None
+
+
+def _bad_extensions() -> list[dict] | None:
+    """Nainstalovaná rozšíření z databáze škodlivých (None = databáze ještě není stažená)."""
+    from . import extlist
+
+    elist = extlist.shared()
+    if not len(elist):
+        return None
+    try:
+        return [{"name": h.name, "browser": h.browser, "id": h.id, "category": h.category, "label": h.label}
+                for h in extlist.check_installed(elist)]
+    except Exception:
+        return None
+
+
+def _autoplay_status() -> bool | None:
+    try:
+        from . import hardening
+
+        return hardening.autoplay_disabled()
     except Exception:
         return None
 
@@ -432,6 +457,31 @@ def evaluate(data: dict) -> list[Check]:
         checks.append(Check("vuln_drivers", "Zneužitelné ovladače", OK,
                             "Žádný nainstalovaný ovladač není na seznamu zneužívaných (LOLDrivers)."))
 
+    # Škodlivá rozšíření prohlížečů (databáze chrome-mal-ids)
+    exts = data.get("bad_extensions")
+    if exts:
+        names = ", ".join(f"{e['name']} ({e['browser']})" for e in exts[:4])
+        malicious = any(e.get("category") == "malicious" for e in exts)
+        checks.append(Check("bad_extensions", "Škodlivá rozšíření prohlížečů", BAD if malicious else WARN,
+                            f"Rozšíření na seznamu {'škodlivých' if malicious else 'podezřelých'}: {names}. "
+                            "Taková rozšíření kradou hesla, sledují prohlížení nebo podvrhují reklamy. Odeberte "
+                            "je ve správě rozšíření prohlížeče.", "Zobrazit rozšíření"))
+    elif exts == []:
+        checks.append(Check("bad_extensions", "Škodlivá rozšíření prohlížečů", OK,
+                            "Žádné nainstalované rozšíření není na seznamu škodlivých."))
+
+    # Automatické přehrávání (AutoPlay) vyměnitelných médií
+    autoplay = data.get("autoplay")
+    if autoplay is False:
+        checks.append(Check("autoplay", "Automatické přehrávání (AutoPlay)", INFO,
+                            "Po připojení flash disku nebo telefonu Windows nabízí rovnou spustit jeho obsah. "
+                            "Jedno neopatrné kliknutí tak může spustit malware z cizího disku. Doporučujeme "
+                            "automatické přehrávání vypnout – disk pak otevřete sami v Průzkumníku.",
+                            "Vypnout automatické přehrávání"))
+    elif autoplay is True:
+        checks.append(Check("autoplay", "Automatické přehrávání (AutoPlay)", OK,
+                            "Automatické přehrávání je vypnuté – obsah připojených disků se sám nespouští."))
+
     # Skripty z příloh (ClickFix, falešné aktualizace přes mshta)
     scripts = data.get("scripts")
     if isinstance(scripts, dict) and scripts:
@@ -516,6 +566,11 @@ def fix(check_id: str) -> bool:
     if check_id in SETTINGS_URI and check_id != "firewall":
         winutil.open_uri(SETTINGS_URI[check_id])
         return True
+    if check_id == "autoplay":
+        from . import hardening
+
+        hardening.set_autoplay_disabled(True)
+        return hardening.autoplay_disabled() is True
     if check_id == "scripts":
         from . import hardening
 
