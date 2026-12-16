@@ -47,12 +47,16 @@ def test_native_matches_powershell(tmp_path):
         n, p = native.get(key), ps.get(key)
         print(f, n, p)
         assert n is not None and p is not None, f
+        if f == str(unsigned):
+            # neplatný program: PowerShell hlásí UnknownError, nativní ověření (správně) NotSigned
+            assert n[0] == "NotSigned" and p[0] in ("NotSigned", "UnknownError"), f
+            continue
         assert n[0] == p[0], f
         if n[0] == "Valid":
             # PowerShell dává přednost podpisu z katalogu, nativní ověření vloženému podpisu – u souborů
             # Windows se tak liší jen jméno certifikátu Microsoftu („Microsoft Windows“ / „… Publisher“).
-            trusted = [all(t.lower() not in (x or "").lower() for t in scanner.TRUSTED_SIGNERS) for x in (n[1], p[1])]
-            assert n[1] == p[1] or trusted == [False, False], f
+            microsoft = [any(t.lower() in (x or "").lower() for t in scanner.TRUSTED_SIGNERS) for x in (n[1], p[1])]
+            assert n[1] == p[1] or microsoft == [True, True], f
     assert native[os.path.normcase(str(unsigned))][0] == "NotSigned"
     assert native[os.path.normcase(str(tampered))][0] == "HashMismatch"
 
