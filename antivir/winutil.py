@@ -232,12 +232,39 @@ def _dpapi(data: bytes, protect: bool) -> bytes | None:
 
 
 # ------------------------------------------------------------ digitální podpis
-def get_signatures(paths: list[str]) -> dict[str, tuple[str, str]]:
-    """Vrací {cesta: (stav, vydavatel)} – stav 'Valid', 'NotSigned', 'HashMismatch'…"""
+def get_signatures(paths: list[str], native: bool = True) -> dict[str, tuple[str, str]]:
+    """Vrací {cesta: (stav, vydavatel)} – stav 'Valid', 'NotSigned', 'HashMismatch'…
+
+    Podpisy se ověřují přímo funkcí Windows (milisekundy na soubor); PowerShell se použije
+    jen pro soubory, u kterých přímé ověření selže."""
     result: dict[str, tuple[str, str]] = {}
     paths = [p for p in dict.fromkeys(paths) if p and os.path.isfile(p)]
     if not IS_WINDOWS or not paths:
         return result
+    if native:
+        from . import authenticode
+
+        rest = []
+        if authenticode.available():
+            for p in paths:
+                try:
+                    result[os.path.normcase(os.path.abspath(p))] = authenticode.verify_file(p)
+                except Exception:
+                    rest.append(p)
+        else:
+            rest = paths
+        paths_ps = rest
+    else:
+        paths_ps = paths
+    _powershell_signatures(paths_ps, result)
+    # Aplikace z Microsoft Store (MSIX) mají podpis u celého balíčku, ne u každého souboru.
+    unsigned = [p for p in paths if result.get(os.path.normcase(os.path.abspath(p)), ("",))[0] in ("NotSigned", "")]
+    if unsigned:
+        result.update(match_packages(unsigned, list_packages()))
+    return result
+
+
+def _powershell_signatures(paths: list[str], result: dict) -> None:
     for i in range(0, len(paths), 300):
         chunk = paths[i:i + 300]
         arr = ",".join(ps_quote(p) for p in chunk)
@@ -252,11 +279,6 @@ def get_signatures(paths: list[str]) -> dict[str, tuple[str, str]]:
             data = [data]
         for item in data or []:
             result[os.path.normcase(item.get("p", ""))] = (item.get("s", ""), item.get("n", "") or "")
-    # Aplikace z Microsoft Store (MSIX) mají podpis u celého balíčku, ne u každého souboru.
-    unsigned = [p for p in paths if result.get(os.path.normcase(p), ("",))[0] in ("NotSigned", "")]
-    if unsigned:
-        result.update(match_packages(unsigned, list_packages()))
-    return result
 
 
 # ------------------------------------------------- balíčky MSIX (Microsoft Store)

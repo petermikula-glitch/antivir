@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 
 from . import __version__
@@ -113,6 +114,19 @@ def cmd_selftest(args) -> int:
     except Exception as exc:  # noqa: BLE001
         ok = False
         lines.append(f"FAIL 7z round-trip: {exc!r}")
+    if sys.platform == "win32":
+        try:
+            from . import authenticode
+
+            system = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")
+            embedded = authenticode.verify_file(os.path.join(system, "ntoskrnl.exe"))
+            catalog = authenticode.verify_file(os.path.join(system, "kernel32.dll"))
+            assert embedded[0] == "Valid" and "Microsoft" in embedded[1], embedded
+            assert catalog[0] == "Valid" and "Microsoft" in catalog[1], catalog
+            lines.append(f"OK   podpisy ({embedded[1]})")
+        except Exception as exc:  # noqa: BLE001
+            ok = False
+            lines.append(f"FAIL podpisy: {exc!r}")
     if getattr(sys, "frozen", False):
         from . import integrity
 
