@@ -9,7 +9,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from .. import APP_NAME, __version__, defender, software_updater, tools, winutil
+from .. import APP_NAME, __version__, defender, selfprotect, software_updater, tools, winutil
 from ..config import user_rules_dir
 from .common import FONT, GRAY, GREEN, ORANGE, RED, Page, make_tree
 
@@ -421,6 +421,8 @@ class SettingsPage(Page):
         nb.add(left, text="Detekce")
         right = ttk.Frame(nb, padding=14)
         nb.add(right, text="Plánování, VirusTotal a další")
+        adv = ttk.Frame(nb, padding=14)
+        nb.add(adv, text="Rozšířená ochrana")
         extra = ttk.Frame(nb, padding=14)
         nb.add(extra, text="Záloha a průvodce")
 
@@ -505,6 +507,26 @@ class SettingsPage(Page):
             self.ctx_var = tk.BooleanVar(value=winutil.get_context_menu())
             ttk.Checkbutton(right, text="„Skenovat Antivirem“ v nabídce pravého tlačítka myši",
                             variable=self.ctx_var, command=self._toggle_ctx).pack(anchor="w", pady=2)
+
+        ttk.Label(adv, text="Ochrana proti podvodům a zlodějům hesel", font=(FONT, 11, "bold")).pack(
+            anchor="w", pady=(0, 4))
+        check(adv, "clickfix_guard", "Varovat před vložením nebezpečného příkazu (podvod ClickFix, „falešná CAPTCHA“)",
+              lambda on: setattr(app.engine.clipboard.guard, "check_commands", on))
+        check(adv, "credential_guard", "Chránit hesla a přihlášení v prohlížečích před neznámými programy")
+        check(adv, "extension_watch", "Hlásit nová rozšíření prohlížečů a rozšíření s novými oprávněními")
+        check(adv, "usb_trap_fix", "Na flash discích hledat past se zástupci (skryté složky nahrazené zástupci)")
+        check(adv, "scan_memory", "Při kontrole procesů prohledat i paměť nepodepsaných programů (YARA)")
+        ttk.Label(adv, style="Sub.TLabel", wraplength=760, text=(
+            "Ochrana hesel a příkazy z okna Spustit jsou součástí štítu chování, příkazy ve schránce ochrany "
+            "schránky a rozšíření hlídače systému – ty musí být zapnuté.")).pack(anchor="w", pady=(2, 0))
+        ttk.Label(adv, text="Samooprava", font=(FONT, 11, "bold")).pack(anchor="w", pady=(16, 4))
+        check(adv, "self_protect", "Znovu spustit Antivir, když ho něco ukončí (naplánovaná úloha každých 5 minut)",
+              lambda on: app.run_bg(lambda: selfprotect.ensure_task(on), lambda _r: None,
+                                    lambda exc: messagebox.showerror(APP_NAME, str(exc))))
+        check(adv, "integrity_check", "Kontrolovat, zda nikdo nezměnil soubory Antiviru (po spuštění a denně)")
+        ttk.Label(adv, style="Sub.TLabel", wraplength=760, text=(
+            "Spadlé štíty se znovu spouštějí vždy. Když Antivir ukončíte sami (Ukončit v oznamovací oblasti), "
+            "hlídací úloha ho znovu nespustí.")).pack(anchor="w", pady=(2, 0))
 
         ttk.Label(extra, text="Záloha nastavení", font=(FONT, 11, "bold")).pack(anchor="w", pady=(0, 4))
         ttk.Label(extra, style="Sub.TLabel", wraplength=760, text=(

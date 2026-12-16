@@ -73,6 +73,7 @@ class ClipboardAlert:
     pid: int | None = None
     process: str = ""
     exe: str = ""
+    severity: str = ""
 
 
 class ClipboardGuard:
@@ -87,6 +88,8 @@ class ClipboardGuard:
         self._last_kind: str | None = None
         self._last_time = -1e9
         self._restored = ""  # text vrácený námi – nehlásit znovu
+        self.check_commands = True  # ochrana proti podvodu ClickFix
+        self.allowed: set[str] = set()  # příkazy, které uživatel označil jako v pořádku
 
     def process(self, text: str, owner: tuple[int | None, str, str] = (None, "", "")) -> list[ClipboardAlert]:
         text = (text or "")[:MAX_TEXT]
@@ -105,7 +108,16 @@ class ClipboardGuard:
                 f"potom {who} obsah schránky nahradil za {mask(text)}. Takto malware krade platby – "
                 "podvržený údaj NEVKLÁDEJTE.",
                 self._last_text, text, pid, name, exe))
-        elif self.blocklist is not None:
+        elif self.check_commands and (verdict := self._command(text, name)) is not None:
+            src = f" (zkopírováno v {name})" if name else ""
+            alerts.append(ClipboardAlert(
+                "command", "Nebezpečný příkaz ve schránce!" if verdict.severity == "high"
+                else "Příkaz ke stažení programu ve schránce",
+                f"Ve schránce je příkaz, který {verdict.text}{src}. Podvodné stránky („ověřte, že nejste "
+                "robot“, „opravte chybu“) takto navádějí ke stisku Win+R nebo otevření Terminálu, vložení "
+                "a potvrzení – tím si malware spustíte sami. Příkaz NIKAM NEVKLÁDEJTE.",
+                text, "", pid, name, exe, verdict.severity))
+        if self.blocklist is not None and not alerts:
             for url in urls(text):
                 from .netshield import host_of
 
@@ -124,6 +136,17 @@ class ClipboardGuard:
                 except Exception:
                     log.exception("Chyba v obsluze upozornění schránky")
         return alerts
+
+    def _command(self, text: str, owner_name: str):
+        from .clickfix import BROWSERS, analyze_command
+
+        if _norm(text) in self.allowed:
+            return None
+        return analyze_command(text, from_browser=(owner_name or "").lower() in BROWSERS)
+
+    def allow(self, text: str) -> None:
+        """Uživatel potvrdil, že příkaz zkopíroval záměrně – podruhé ho nehlásit."""
+        self.allowed.add(_norm(text))
 
     def mark_restored(self, text: str) -> None:
         self._restored = text
@@ -198,6 +221,14 @@ class WinClipboard:
         finally:
             self.u.CloseClipboard()
 
+    def clear(self) -> bool:
+        if not self._open():
+            return False
+        try:
+            return bool(self.u.EmptyClipboard())
+        finally:
+            self.u.CloseClipboard()
+
     def owner(self) -> tuple[int | None, str, str]:
         hwnd = self.u.GetClipboardOwner()
         if not hwnd:
@@ -249,6 +280,13 @@ class ClipboardMonitor:
             return False
         self.guard.mark_restored(text)
         return self.clip.write_text(text)
+
+    def clear(self) -> bool:
+        """Vymaže schránku (nebezpečný příkaz už nepůjde vložit)."""
+        if self.clip is None:
+            return False
+        self.guard.mark_restored("")
+        return self.clip.clear()
 
     def _loop(self) -> None:
         clip = self.clip

@@ -185,7 +185,10 @@ class OverviewPage(Page):
             app.post(app.settings.set, "last_scan", time.strftime("%Y-%m-%d %H:%M"))
 
             step(1, "Kontroluji běžící procesy…")
-            procs = processes.scan_processes(engine.scanner, cancel=self._smart_cancel)
+            procs = processes.scan_processes(
+                engine.scanner, lambda i, n, what: app.post(self.smart_label.configure, {
+                    "text": f"Kontroluji běžící procesy… {i}/{n}  {what[-60:]}"}),
+                cancel=self._smart_cancel, yara_engine=engine.yara if app.settings.get("scan_memory") else None)
             app.post(app.pages["system"].set_processes, procs)
             bad = [p for p in procs if p.is_threat]
             row("Běžící procesy", f"{len(procs)} procesů, podezřelých: {len(bad)}",

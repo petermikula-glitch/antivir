@@ -16,10 +16,11 @@ Jednoduchý antivirový program pro Windows s grafickým rozhraním v češtině
 | **Souborový štít** | Sleduje složky Stažené soubory, Plocha, Po spuštění a otevřené přílohy e-mailů (Outlook, Pošta); nové soubory hned zkontroluje a škodlivé přesune do karantény. Programy stažené z internetu (značka „Mark of the Web“) kontroluje přísněji: vždy i Defenderem, ověří podpis a případně VirusTotal. |
 | **Ochrana proti ransomwaru** | Hlídá Dokumenty, Obrázky, Plochu, Videa a Hudbu. Pozná hromadné šifrování a přejmenovávání souborů, „výkupné“ poznámky a manipulaci se skrytými návnadovými soubory. Podezřelý program okamžitě **pozastaví** a nabídne ukončení a karanténu. |
 | **Síťový štít** | Hlídá síťová spojení všech programů. Upozorní na komunikaci se známými řídicími servery malwaru (Feodo Tracker, ThreatFox) a na navštívené nebezpečné domény (URLhaus). Nabídne program ukončit nebo adresu zablokovat ve Windows Firewallu. |
-| **USB štít** | Po připojení flash disku nebo paměťové karty ho automaticky zkontroluje, včetně škodlivých souborů `autorun.inf`. |
+| **USB štít** | Po připojení flash disku nebo paměťové karty ho automaticky zkontroluje, včetně škodlivých souborů `autorun.inf`. Pozná past se zástupci (skryté složky nahrazené zástupci, které spouštějí malware – např. Raspberry Robin) a disk opraví. |
 | **Štít chování** | Sleduje nově spuštěné programy: dokument Office/PDF spouštějící PowerShell (škodlivé makro), zamaskovaný PowerShell stahující kód, zneužití certutil/mshta/regsvr32/rundll32/bitsadmin, mazání stínových kopií a záloh, vypínání Defenderu, krádež hesel z LSASS. Nejnebezpečnější programy hned pozastaví. |
-| **Hlídač systému** | Okamžitě pozná, když se nový program zapíše do automatického spuštění (registr, složka Po spuštění), přibude služba nebo ovladač, naplánovaná úloha (kontrola každých 10 minut), nebo se změní soubor hosts, proxy či DNS servery. Neznámý program hned zkontroluje a nabídne vypnout jeho spuštění a karanténu. |
-| **Ochrana schránky** | Pozná, když malware hned po zkopírování podvrhne číslo účtu, IBAN nebo adresu kryptoměnové peněženky, nabídne vrátit původní obsah a program ukončit. Upozorní i na zkopírovaný nebezpečný odkaz. Obsah schránky se nikam neodesílá. |
+| **Hlídač systému** | Okamžitě pozná, když se nový program zapíše do automatického spuštění (registr, složka Po spuštění), přibude služba nebo ovladač, naplánovaná úloha (kontrola každých 10 minut), nebo se změní soubor hosts, proxy či DNS servery. Neznámý program hned zkontroluje a nabídne vypnout jeho spuštění a karanténu. Hlídá také historii okna Spustit (příkazy vložené podle podvodných stránek) a nová rozšíření prohlížečů nebo rozšíření s novými oprávněními. |
+| **Ochrana schránky** | Pozná, když malware hned po zkopírování podvrhne číslo účtu, IBAN nebo adresu kryptoměnové peněženky, nabídne vrátit původní obsah a program ukončit. Upozorní i na zkopírovaný nebezpečný odkaz a na příkaz, který podvodná stránka („ověřte, že nejste robot“) vložila do schránky (podvod ClickFix). Obsah schránky se nikam neodesílá. |
+| **Ochrana hesel** | Neznámý program, který po spuštění otevře uložená hesla nebo cookies prohlížečů, peněženky kryptoměn či přihlášení do Telegramu, se pozastaví (součást štítu chování). Zachytí i krádež přihlášení přes ladicí přístup k prohlížeči. |
 | **Kamera a mikrofon** | Upozorní, když kameru nebo mikrofon zapne neznámá aplikace (běžné prohlížeče a aplikace pro videohovory jen zaznamená), nabídne ji ukončit nebo zařízení zakázat všem aplikacím. Ukáže, které aplikace kameru a mikrofon kdy použily. |
 
 ### Detekce
@@ -34,6 +35,7 @@ Jednoduchý antivirový program pro Windows s grafickým rozhraním v češtině
 | **Heuristika** | Dvojité přípony (`faktura.pdf.exe`), skryté přípony (RTLO), podezřelé skripty PowerShell/VBS/BAT. |
 | **Microsoft Defender** | Programy nalezené souborovým štítem ověří i Defenderem (druhý názor). |
 | **Archivy a obrazy disku** | Kontroluje i soubory uvnitř archivů ZIP, 7z a RAR (RAR pomocí `tar.exe` z Windows 10/11) a obrazů disku ISO/IMG, včetně vnořených archivů. Obraz disku se zástupcem nebo skriptem označí jako podezřelý. U archivů s heslem zkontroluje aspoň názvy souborů. |
+| **Paměť procesů** | Při kontrole procesů prohledá pravidly YARA i paměť nepodepsaných programů – najde malware, který běží jen v paměti. |
 | **Makra v Office** | Rozebere makra VBA a Excel 4.0 v dokumentech Word, Excel a PowerPoint (oletools). Makro, které se samo spouští a stahuje nebo spouští programy, označí jako škodlivé; pozná i skrytý upravený kód (VBA stomping). |
 
 ### Microsoft Defender
@@ -81,6 +83,7 @@ za zbytečné až rizikové.
 | **Skóre zabezpečení** | Na Přehledu číslo 0–100 podle kontroly zabezpečení s radou, co nejvíc pomůže (přepočítá se jednou denně). |
 | **Průvodce nastavením** | Při prvním spuštění provede zadáním Auth-Key, klíče VirusTotal a doporučeného nastavení (znovu v Nastavení → Záloha a průvodce). |
 | **Záloha nastavení** | Nastavení, výjimky a důvěryhodné programy do souboru JSON a zpět (např. po přeinstalaci Windows); klíče jen na přání. |
+| **Samooprava** | Spadlý štít se znovu spustí; když Antivir něco ukončí, naplánovaná úloha ho do 5 minut spustí znovu a Antivir to ohlásí. Po spuštění a denně ověří, že nikdo nezměnil jeho soubory. |
 | **Diagnostika** | Protokol → Uložit diagnostiku: protokol, historie a nastavení bez hesel a klíčů v jednom ZIP souboru. |
 | **Karanténa** | Zakódované soubory, které nejdou spustit; lze je obnovit nebo smazat. |
 | **Historie událostí** | Všechny zásahy štítů, výsledky čištění a varování se ukládají a zůstávají i po restartu. |
@@ -151,6 +154,11 @@ Antivir (i Defender) by ho měl okamžitě zachytit.
 - Hlídač systému a ochrana schránky reagují až na provedenou změnu – zápis do registru nebo
   podvržení schránky nezabrání, jen ho hned ohlásí a nabídnou nápravu. Naplánované úlohy se
   kontrolují každých 10 minut.
+- Ochrana hesel kontroluje otevřené soubory nových programů každé 2 sekundy; velmi rychlé
+  zkopírování databáze hesel může proběhnout dřív. Programy v Program Files a ve Windows a
+  platně podepsané programy se nehlídají. Proto i nadále platí: hesla ukládejte do správce hesel
+  a zapněte dvoufázové ověření.
+- Kontrolu vlastních souborů by malware s právy správce mohl obejít (podvrhnout i manifest).
 - Archivy RAR se čtou nástrojem `tar.exe` z Windows 10 (1803+) a 11; novější formáty RAR, které
   neumí, se přeskočí.
 - Kontrola domácí sítě jen zkouší připojení na běžné porty; nehledá zranitelnosti firmwaru.
@@ -193,6 +201,11 @@ antivir/
   clipboard.py    ochrana schránky (podvržené účty a adresy, nebezpečné odkazy)
   sysguard.py     hlídač systému (spouštění, služby, úlohy, hosts, DNS, proxy)
   settings_backup.py záloha a obnovení nastavení
+  clickfix.py     rozpoznání nebezpečných příkazů (podvod ClickFix), historie okna Spustit
+  credguard.py    ochrana hesel a cookies prohlížečů před zloději hesel
+  usbtrap.py      past se zástupci na flash discích (čtení souborů .lnk)
+  selfprotect.py  samooprava: hlídací naplánovaná úloha, záznam o ukončení
+  integrity.py    kontrola vlastních souborů (manifest SHA-256 z buildu)
   signatures.py   databáze otisků v SQLite
   updater.py      stahování signatur z MalwareBazaar
   heuristics.py   heuristická pravidla

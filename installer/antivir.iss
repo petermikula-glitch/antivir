@@ -66,7 +66,12 @@ Filename: "{app}\{#MyAppExe}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; F
 ; Po tiché instalaci (automatická aktualizace z programu) Antivir znovu spustit.
 Filename: "{app}\{#MyAppExe}"; Parameters: "--minimized"; Flags: nowait; Check: WizardSilent
 
+[InstallDelete]
+; Staré knihovny z předchozí verze odstranit – jinak by je kontrola souborů hlásila jako přidané.
+Type: filesandordirs; Name: "{app}\_internal"
+
 [UninstallRun]
+Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN ""Antivir Watchdog"" /F"; Flags: runhidden; RunOnceId: "DelWatchdog"
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM {#MyAppExe}"; Flags: runhidden; RunOnceId: "StopAntivir"
 Filename: "{sys}\reg.exe"; Parameters: "delete ""HKCU\Software\Classes\*\shell\AntivirScan"" /f"; Flags: runhidden; RunOnceId: "CtxFile"
 Filename: "{sys}\reg.exe"; Parameters: "delete ""HKCU\Software\Classes\Directory\shell\AntivirScan"" /f"; Flags: runhidden; RunOnceId: "CtxDir"

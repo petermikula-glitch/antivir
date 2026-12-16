@@ -1,3 +1,29 @@
+## Antivir 1.7.0
+
+Zaměřeno na to, čím se počítače s Windows v roce 2026 napadají nejčastěji: podvod ClickFix a zloději hesel.
+
+**Proti podvodu ClickFix („falešná CAPTCHA“)**
+- Když podvodná stránka vloží do schránky příkaz, který stahuje a spouští program, Antivir hned varuje a nabídne schránku vymazat.
+- Příkaz vložený do okna Spustit (Win+R) štít chování pozná a proces zastaví; hlídač systému navíc sleduje historii okna Spustit a umí spuštěné příkazy ukončit.
+
+**Ochrana hesel v prohlížečích**
+- Neznámý program, který po spuštění sáhne na uložená hesla, cookies, peněženky kryptoměn nebo přihlášení do Telegramu, se pozastaví.
+- Zachytí i krádež přihlášení přes ladicí přístup k prohlížeči (Chrome, Edge, Brave…).
+
+**Další ochrana**
+- **Rozšíření prohlížečů**: upozornění na nové rozšíření a na rozšíření, které při aktualizaci získalo nová oprávnění.
+- **Flash disky**: pozná past se zástupci (skryté složky nahrazené zástupci, které spouštějí malware), zástupce dá do karantény a složky znovu zobrazí.
+- **Paměť procesů**: při kontrole procesů se pravidly YARA prohledá i paměť nepodepsaných programů (malware, který běží jen v paměti).
+
+**Samooprava**
+- Spadlý štít se sám znovu spustí.
+- Když Antivir něco ukončí, naplánovaná úloha ho do 5 minut znovu spustí a Antivir to ohlásí.
+- Kontrola vlastních souborů: Antivir po spuštění a denně ověří, že nikdo nezměnil jeho soubory ani nepřidal cizí knihovnu.
+
+Vše lze vypnout v Nastavení → Rozšířená ochrana.
+
+Instalace: stáhněte `Antivir-Setup-1.7.0.exe` níže. Nainstalované verze od 1.2.0 se aktualizují samy.
+
 ## Antivir 1.6.0
 
 **Lepší detekce**

@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from . import autoruns, hijack
+from . import autoruns, clickfix, hijack
 from .config import IS_WINDOWS, data_dir, startup_folders
 
 log = logging.getLogger(__name__)
@@ -31,8 +31,9 @@ TCPIP_KEYS = (r"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces",
 # Services a Internet Settings jen bez podklíčů: Windows do jejich stromu zapisuje velmi často
 # (např. bam\State při každém ukončení procesu), nová služba ale vždy vytvoří podklíč přímo v Services.
 WATCH_KEYS = [(hive, key, False) for hive, key in autoruns.RUN_KEYS] + [
-    ("HKLM", SERVICES_KEY, False), ("HKCU", hijack.INET_KEY, False), *[("HKLM", k, True) for k in TCPIP_KEYS]]
-OWN_NAMES = {"antivir"}
+    ("HKLM", SERVICES_KEY, False), ("HKCU", hijack.INET_KEY, False), *[("HKLM", k, True) for k in TCPIP_KEYS],
+    ("HKCU", clickfix.RUNMRU_KEY, False)]
+EXT_INTERVAL = 300.0  # rozšíření prohlížečů
 TASK_INTERVAL = 600.0
 SERVICE_INTERVAL = 120.0  # změna programu u existující služby (bez oznámení registru)
 POLL_INTERVAL = 5.0
@@ -40,7 +41,7 @@ POLL_INTERVAL = 5.0
 
 @dataclass
 class SysAlert:
-    kind: str          # autorun / service / task / hosts / proxy / dns
+    kind: str          # autorun / service / task / hosts / proxy / dns / runcmd / extension
     title: str
     detail: str
     entry: autoruns.AutorunEntry | None = None
@@ -155,7 +156,7 @@ class SystemGuard:
         self.on_alert = on_alert
         self.store = store or (data_dir() / "sysguard.json")
         src = {"autoruns": snapshot_autoruns, "services": snapshot_services, "tasks": snapshot_tasks,
-               "proxy": hijack._read_proxy, "dns": static_dns, "hosts": hijack.check_hosts,
+               "proxy": hijack._read_proxy, "runmru": clickfix.read_runmru, "extensions": snapshot_extensions, "dns": static_dns, "hosts": hijack.check_hosts,
                "hosts_mtime": lambda: _mtime(hijack.hosts_path()),
                "startup_mtime": lambda: tuple(_mtime(str(f)) for f in startup_folders())}
         src.update(sources or {})
@@ -229,7 +230,7 @@ class SystemGuard:
                 alerts.append(SysAlert("service", f"Nová {what} Windows: {key}",
                                        f"Spouští: {v['command'][:300]}", None, path, {"key": key, "value": v}))
                 continue
-            if v.get("name", "").lower() in OWN_NAMES:
+            if _is_own(v):
                 continue
             entry = autoruns.AutorunEntry(v["kind"], v["location"], v["name"], v["command"])
             entry.path = autoruns.resolve_path(entry.command)
@@ -279,11 +280,72 @@ class SystemGuard:
             return [SysAlert("hosts", "Změněn soubor hosts", item.detail)]
         return []
 
+    def check_runmru(self) -> list[SysAlert]:
+        """Nový nebezpečný příkaz v historii okna Spustit (Win+R) – podvod ClickFix."""
+        if not self.settings.get("clickfix_guard"):
+            return []
+        try:
+            current = list(self.src["runmru"]())
+        except Exception as exc:
+            log.debug("Hlídač systému (RunMRU): %s", exc)
+            return []
+        with self._lock:
+            old = self.known.get("runmru")
+            self.known["runmru"] = current
+            self._save()
+        if old is None:
+            return []
+        alerts = []
+        for cmd in current:
+            if cmd in old:
+                continue
+            verdict = clickfix.analyze_command(cmd)
+            if verdict is not None:
+                alerts.append(SysAlert("runcmd", "Do okna Spustit byl vložen nebezpečný příkaz",
+                                       f"Příkaz {verdict.text}:\n{cmd[:400]}", data={"command": cmd,
+                                                                                      "severity": verdict.severity}))
+        return alerts
+
+    def check_extensions(self) -> list[SysAlert]:
+        """Nové rozšíření prohlížeče, nebo rozšíření, které při aktualizaci získalo nová riziková oprávnění."""
+        if not self.settings.get("extension_watch"):
+            return []
+        try:
+            current = self.src["extensions"]()
+        except Exception as exc:
+            log.debug("Hlídač systému (rozšíření): %s", exc)
+            return []
+        with self._lock:
+            old = self.known.get("extensions")
+            self.known["extensions"] = current
+            self._save()
+        if old is None:
+            return []
+        alerts = []
+        for key, v in current.items():
+            perms = ", ".join(v.get("perms") or []) or "žádná riziková"
+            if key not in old:
+                detail = f"{v['browser']} ({v['profile']}): {v['name']} {v.get('version', '')}\nOprávnění: {perms}"
+                if v.get("reasons"):
+                    detail += "\nPozor: " + ", ".join(v["reasons"])
+                alerts.append(SysAlert("extension", f"Nové rozšíření v prohlížeči {v['browser']}: {v['name']}",
+                                       detail, path=v.get("path"), data={"key": key, "value": v, "new": True}))
+                continue
+            gained = sorted(set(v.get("perms") or []) - set(old[key].get("perms") or []))
+            if gained:
+                alerts.append(SysAlert(
+                    "extension", f"Rozšíření {v['name']} získalo nová oprávnění",
+                    f"{v['browser']} ({v['profile']}): {v['name']} se aktualizovalo na verzi {v.get('version', '')} "
+                    f"a nově smí: {', '.join(gained)}.\nTakto útočníci zneužívají oblíbená rozšíření, která "
+                    "koupí – nová verze pak krade hesla nebo podvrhuje stránky.",
+                    path=v.get("path"), data={"key": key, "value": v, "new": False, "gained": gained}))
+        return alerts
+
     def check_all(self, tasks: bool = True) -> list[SysAlert]:
         alerts = self.check_items("autoruns") + self.check_items("services")
         if tasks:
-            alerts += self.check_items("tasks")
-        alerts += self.check_network() + self.check_hosts()
+            alerts += self.check_items("tasks") + self.check_extensions()
+        alerts += self.check_network() + self.check_hosts() + self.check_runmru()
         return alerts
 
     # ------------------------------------------------------------- vlákno
@@ -312,7 +374,7 @@ class SystemGuard:
         except Exception as exc:
             log.info("Hlídač systému: oznámení registru nejsou k dispozici (%s), kontroluji každých %g s",
                      exc, POLL_INTERVAL)
-        last_poll = last_tasks = last_services = time.monotonic()
+        last_poll = last_tasks = last_services = last_ext = time.monotonic()
         marks = (self.src["hosts_mtime"](), self.src["startup_mtime"]())
         try:
             while not self._stop.is_set():
@@ -328,7 +390,8 @@ class SystemGuard:
                 now = time.monotonic()
                 if changed:
                     self._stop.wait(1.0)  # instalátory zapisují víc hodnot najednou
-                    self._emit(self.check_items("autoruns") + self.check_items("services") + self.check_network())
+                    self._emit(self.check_items("autoruns") + self.check_items("services") + self.check_network()
+                               + self.check_runmru())
                 if now - last_poll >= POLL_INTERVAL:
                     last_poll = now
                     new_marks = (self.src["hosts_mtime"](), self.src["startup_mtime"]())
@@ -340,6 +403,9 @@ class SystemGuard:
                         self._emit(self.check_items("autoruns") + self.check_items("services")
                                    + self.check_network())
                     marks = new_marks
+                if now - last_ext >= EXT_INTERVAL:
+                    last_ext = now
+                    self._emit(self.check_extensions())
                 if now - last_services >= SERVICE_INTERVAL:
                     last_services = now
                     self._emit(self.check_items("services"))
@@ -349,6 +415,26 @@ class SystemGuard:
         finally:
             if watcher is not None:
                 watcher.close()
+
+
+def snapshot_extensions() -> dict[str, dict]:
+    out = {}
+    for e in hijack.list_extensions():
+        out[f"{e.browser}|{e.profile}|{e.id}"] = {
+            "browser": e.browser, "profile": e.profile, "id": e.id, "name": e.name, "version": e.version,
+            "perms": sorted(e.permissions), "risk": e.risk, "reasons": list(e.reasons), "source": e.source,
+            "path": e.path}
+    return out
+
+
+def _is_own(v: dict) -> bool:
+    """Položka patří Antiviru (spuštění po přihlášení, hlídací úloha)."""
+    import sys
+
+    if (v.get("name") or "").lower().split("\\")[-1].startswith("antivir"):
+        return True
+    exe = sys.executable if getattr(sys, "frozen", False) else ""
+    return bool(exe) and exe.lower() in (v.get("command") or "").lower()
 
 
 def _service_command(image: str) -> str:
