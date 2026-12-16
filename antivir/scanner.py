@@ -1,0 +1,299 @@
+"""Skenovací jádro: kombinuje signatury, YARA, heuristiku a Microsoft Defender."""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import logging
+import os
+import re
+import threading
+import time
+import zipfile
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable, Iterable, Iterator
+
+from . import __version__, defender
+from .config import IS_WINDOWS, Settings, quarantine_dir
+from .heuristics import (
+    EXECUTABLE_EXT,
+    MALWARE,
+    RISKY_EXT,
+    SCRIPT_EXT,
+    SUSPICIOUS,
+    Finding,
+    check_autorun_inf,
+    check_name,
+    check_script,
+)
+from .signatures import SignatureDB
+from .yara_engine import YaraEngine
+
+log = logging.getLogger(__name__)
+
+CLEAN, ERROR, SKIPPED = "clean", "error", "skipped"
+VERDICT_LABELS = {
+    MALWARE: "Škodlivý",
+    SUSPICIOUS: "Podezřelý",
+    CLEAN: "Čistý",
+    ERROR: "Chyba",
+    SKIPPED: "Přeskočen",
+}
+MAX_ARCHIVE_MEMBERS = 2000
+TRUSTED_SIGNERS = ("Microsoft Windows", "Microsoft Corporation", "Microsoft Windows Publisher",
+                   "Microsoft Windows Hardware Compatibility Publisher")
+
+
+YARA_RULE_EXT = (".yar", ".yara", ".yarc", ".rule", ".rules")
+_YARA_RULE_RE = re.compile(rb"(?m)^\s*(?:(?:private|global)\s+)*rule\s+\w+[^{]*\{")
+
+
+def is_yara_rules(path: str, data: bytes) -> bool:
+    """Soubor s pravidly YARA (antivirů, včetně našich) obsahuje přesně ty řetězce, které hledá –
+    pravidla by ho označila za malware. Takové soubory YARA nekontroluje (signatury ano)."""
+    if path.lower().endswith(YARA_RULE_EXT):
+        return True
+    head = data[:65536]
+    return b"condition:" in head and bool(_YARA_RULE_RE.search(head))
+
+
+@dataclass
+class ScanResult:
+    path: str
+    verdict: str
+    findings: list[Finding] = field(default_factory=list)
+    sha256: str | None = None
+    error: str | None = None
+
+    @property
+    def is_threat(self) -> bool:
+        return self.verdict in (MALWARE, SUSPICIOUS)
+
+    @property
+    def description(self) -> str:
+        if self.error:
+            return self.error
+        return "; ".join(str(f) for f in self.findings)
+
+
+@dataclass
+class ScanSummary:
+    files_scanned: int = 0
+    threats: list[ScanResult] = field(default_factory=list)
+    errors: int = 0
+    cached: int = 0
+    duration: float = 0.0
+    cancelled: bool = False
+
+
+def _verdict(findings: list[Finding]) -> str:
+    if any(f.severity == MALWARE for f in findings):
+        return MALWARE
+    if findings:
+        return SUSPICIOUS
+    return CLEAN
+
+
+class Scanner:
+    def __init__(self, settings: Settings, sigdb: SignatureDB, yara_engine: YaraEngine | None = None,
+                 cache=None, signature_checker=None):
+        self.settings = settings
+        self.sigdb = sigdb
+        self.yara = yara_engine
+        self.cache = cache
+        self._signature_checker = signature_checker
+
+    def generation(self) -> str:
+        """Identifikace pravidel a nastavení – při změně se mezipaměť skenování zneplatní."""
+        s = self.settings
+        flags = "".join("1" if s.get(k) else "0" for k in ("use_heuristics", "use_yara", "scan_archives"))
+        yara_fp = getattr(self.yara, "fingerprint", "") if self.yara is not None and self.yara.available else "-"
+        return f"{__version__}|{flags}|{s.get('max_file_size_mb')}|{yara_fp}"
+
+    # ------------------------------------------------- důvěryhodné podpisy
+    def trusted_signature(self, path: str) -> str | None:
+        """Jméno vydavatele, pokud je soubor platně podepsán Microsoftem (jinak None)."""
+        if not self.settings.get("trust_microsoft_signed"):
+            return None
+        checker = self._signature_checker
+        if checker is None:
+            if not IS_WINDOWS:
+                return None
+            from .winutil import get_signatures as checker
+        try:
+            info = checker([path]).get(os.path.normcase(os.path.abspath(path)))
+        except Exception:
+            return None
+        if info and info[0] == "Valid" and any(t.lower() in (info[1] or "").lower() for t in TRUSTED_SIGNERS):
+            return info[1]
+        return None
+
+    # ------------------------------------------------------------------ obsah
+    def _scan_bytes(self, display_path: str, data: bytes) -> tuple[list[Finding], str]:
+        sha = hashlib.sha256(data).hexdigest()
+        findings: list[Finding] = []
+        name = self.sigdb.lookup(sha)
+        if name:
+            findings.append(Finding(MALWARE, "signatura", name))
+        if self.settings.get("use_heuristics"):
+            findings += check_name(display_path)
+            findings += check_script(display_path, data)
+            findings += check_autorun_inf(display_path, data)
+        if self.yara is not None and self.settings.get("use_yara") and not is_yara_rules(display_path, data):
+            findings += self.yara.match(data)
+        return findings, sha
+
+    def _scan_zip(self, path: str, data: bytes) -> list[Finding]:
+        findings: list[Finding] = []
+        max_size = self.settings.get("max_file_size_mb") * 1024 * 1024
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as zf:
+                for i, info in enumerate(zf.infolist()):
+                    if i >= MAX_ARCHIVE_MEMBERS:
+                        break
+                    if info.is_dir() or info.flag_bits & 0x1 or info.file_size > max_size:
+                        continue
+                    try:
+                        member = zf.read(info)
+                    except Exception:
+                        continue
+                    inner, _ = self._scan_bytes(info.filename, member)
+                    for f in inner:
+                        findings.append(Finding(f.severity, f.engine, f"{f.name} (v archivu: {info.filename})"))
+        except (zipfile.BadZipFile, OSError, RuntimeError, NotImplementedError):
+            pass
+        return findings
+
+    # --------------------------------------------------------------- soubory
+    def scan_file(self, path: str, use_defender: bool = False) -> ScanResult:
+        path = str(path)
+        max_size = self.settings.get("max_file_size_mb") * 1024 * 1024
+        try:
+            size = os.path.getsize(path)
+            if size > max_size:
+                # Velké soubory jen podle názvu.
+                findings = check_name(path) if self.settings.get("use_heuristics") else []
+                return ScanResult(path, _verdict(findings) if findings else SKIPPED, findings,
+                                  error=None if findings else "soubor je příliš velký")
+            with open(path, "rb") as fh:
+                data = fh.read()
+        except OSError as exc:
+            return ScanResult(path, ERROR, error=exc.strerror or str(exc))
+
+        findings, sha = self._scan_bytes(path, data)
+        if self.settings.get("scan_archives") and data[:4] == b"PK\x03\x04":
+            findings += self._scan_zip(path, data)
+
+        if use_defender and not any(f.severity == MALWARE for f in findings):
+            ext = Path(path).suffix.lower()
+            if ext in EXECUTABLE_EXT or ext in SCRIPT_EXT or data[:2] == b"MZ" or data[:4] == b"PK\x03\x04":
+                detected, threat = defender.scan_file(path)
+                if detected:
+                    findings.append(Finding(MALWARE, "defender", threat or "hrozba"))
+        verdict = _verdict(findings)
+        if verdict == SUSPICIOUS and not any(f.engine == "signatura" for f in findings):
+            # Podezření z heuristiky/YARA u souboru platně podepsaného Microsoftem je téměř jistě omyl.
+            signer = self.trusted_signature(path)
+            if signer:
+                log.info("Podezření u %s zrušeno – platný podpis: %s (%s)", path, signer,
+                         "; ".join(str(f) for f in findings))
+                return ScanResult(path, CLEAN, [], sha256=sha)
+        return ScanResult(path, verdict, findings, sha256=sha)
+
+    def _excluded(self, path: str, exclusions: list[str]) -> bool:
+        p = os.path.normcase(os.path.abspath(path))
+        for ex in exclusions:
+            ex = os.path.normcase(os.path.abspath(ex))
+            if p == ex or p.startswith(ex.rstrip("\\/") + os.sep):
+                return True
+        return False
+
+    def _wanted(self, path: str) -> bool:
+        if not self.settings.get("scan_only_risky"):
+            return True
+        if Path(path).suffix.lower() in RISKY_EXT:
+            return True
+        # Bez „nebezpečné“ přípony: kontrola hlavičky spustitelného souboru / archivu.
+        try:
+            with open(path, "rb") as fh:
+                head = fh.read(4)
+        except OSError:
+            return False
+        return head[:2] == b"MZ" or head == b"PK\x03\x04" or head == b"\x7fELF"
+
+    def iter_files(self, targets: Iterable[str]) -> Iterator[str]:
+        exclusions = list(self.settings.get("exclusions") or []) + [str(quarantine_dir())]
+        for target in targets:
+            if self._excluded(target, exclusions):
+                continue
+            if os.path.isfile(target):
+                yield target
+                continue
+            for root, dirs, files in os.walk(target, onerror=lambda e: None):
+                dirs[:] = [d for d in dirs
+                           if not os.path.islink(os.path.join(root, d))
+                           and not self._excluded(os.path.join(root, d), exclusions)]
+                for name in files:
+                    full = os.path.join(root, name)
+                    if os.path.islink(full) or self._excluded(full, exclusions):
+                        continue
+                    if self._wanted(full):
+                        yield full
+
+    def scan_paths(
+        self,
+        targets: Iterable[str],
+        on_progress: Callable[[int, str], None] | None = None,
+        on_threat: Callable[[ScanResult], None] | None = None,
+        cancel: threading.Event | None = None,
+        use_defender: bool | None = None,
+        use_cache: bool = True,
+    ) -> ScanSummary:
+        if use_defender is None:
+            use_defender = bool(self.settings.get("defender_on_scan"))
+        summary = ScanSummary()
+        start = time.monotonic()
+        last_report = 0.0
+        cache = self.cache if use_cache and self.settings.get("scan_cache") else None
+        generation = self.generation() if cache is not None else ""
+        for path in self.iter_files(targets):
+            if cancel is not None and cancel.is_set():
+                summary.cancelled = True
+                break
+            st = None
+            if cache is not None:
+                try:
+                    st = os.stat(path)
+                    sha = cache.lookup(path, st, generation)
+                except OSError:
+                    sha = None
+                if sha and not self.sigdb.lookup(sha):
+                    summary.files_scanned += 1
+                    summary.cached += 1
+                    now = time.monotonic()
+                    if on_progress and now - last_report > 0.1:
+                        last_report = now
+                        on_progress(summary.files_scanned, path)
+                    continue
+            result = self.scan_file(path, use_defender=use_defender)
+            if cache is not None and st is not None and result.verdict == CLEAN and result.sha256:
+                cache.mark_clean(path, st, generation, result.sha256)
+            summary.files_scanned += 1
+            if result.verdict == ERROR:
+                summary.errors += 1
+            if result.is_threat:
+                summary.threats.append(result)
+                log.warning("Nalezeno: %s – %s", path, result.description)
+                if on_threat:
+                    on_threat(result)
+            now = time.monotonic()
+            if on_progress and now - last_report > 0.1:
+                last_report = now
+                on_progress(summary.files_scanned, path)
+        if cache is not None:
+            cache.flush()
+        summary.duration = time.monotonic() - start
+        if on_progress:
+            on_progress(summary.files_scanned, "")
+        return summary

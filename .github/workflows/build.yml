@@ -1,0 +1,126 @@
+# Sestavení instalátoru pro Windows a vydání nové verze.
+#
+# Vydání vzniká samo po sloučení do main (stejně jako v projektu streamujtv): když verze
+# v antivir/__init__.py ještě nemá vydání v<verze>, workflow ho vytvoří i s instalátorem a
+# kontrolními součty. Nainstalované kopie si ho pak do 12 hodin samy stáhnou.
+# Ve vlastních větvích a pull requestech se jen testuje a sestavuje (výsledek ke stažení v Actions).
+# Text vydání je v RELEASE_NOTES.md. Ruční vydání přes Releases → Publish release funguje dál.
+name: Sestavení pro Windows
+
+on:
+  push:
+    branches: [main, "claude/**"]
+  release:
+    types: [published]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  # Běh na main vydává – neruší se (přerušené nahrávání by nechalo vydání bez instalátoru).
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Kontrola verze vydání
+        if: github.event_name == 'release'
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: >
+          python -c "import os, sys, antivir; v = 'v' + antivir.__version__;
+          ok = os.environ['TAG'] == v;
+          print('Release tag', os.environ['TAG'], 'matches' if ok else 'DOES NOT MATCH app version', v);
+          sys.exit(0 if ok else 1)"
+
+      - name: Instalace závislostí
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller pytest
+
+      - name: Testy
+        run: python -m pytest -q
+
+      - name: Ikona
+        run: python tools/make_icon.py build/antivir.ico
+
+      - name: Sestavení Antivir.exe (PyInstaller)
+        run: >
+          pyinstaller --noconfirm --clean --windowed
+          --name Antivir
+          --icon build/antivir.ico
+          --add-data "antivir/rules;antivir/rules"
+          --hidden-import pystray._win32
+          --collect-submodules watchdog
+          --collect-submodules antivir
+          --collect-submodules send2trash
+          --collect-submodules truststore
+          run_antivir.py
+
+      - name: Kontrola sestaveného programu
+        shell: pwsh
+        run: |
+          if (-not (Test-Path dist\Antivir\Antivir.exe)) { throw "Antivir.exe chybí" }
+          Get-ChildItem -Recurse dist\Antivir\_internal\antivir\rules
+
+      - name: Instalátor (Inno Setup)
+        shell: pwsh
+        run: |
+          $version = python -c "import antivir; print(antivir.__version__)"
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          & $iscc "/DMyAppVersion=$version" installer\antivir.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC selhal" }
+          Compress-Archive -Path dist\Antivir\* -DestinationPath "dist\Antivir-portable-$version.zip"
+          Get-ChildItem dist\Antivir-Setup-*.exe, dist\Antivir-portable-*.zip | ForEach-Object {
+            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+            Set-Content -Path "$($_.FullName).sha256" -Value "$hash *$($_.Name)" -Encoding ascii -NoNewline
+          }
+
+      - name: Uložení výsledků
+        uses: actions/upload-artifact@v7
+        with:
+          name: Antivir-Windows
+          path: |
+            dist/Antivir-Setup-*.exe
+            dist/Antivir-portable-*.zip
+            dist/*.sha256
+
+      - name: Vydání nové verze (po sloučení do main)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(python -c "import antivir; print(antivir.__version__)")"
+          tag="v$version"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists - bump __version__ for a new release."
+            exit 0
+          fi
+          gh release create "$tag" dist/Antivir-Setup-*.exe dist/Antivir-portable-*.zip dist/*.sha256 \
+            --target "$GITHUB_SHA" --title "Antivir $version" --notes-file RELEASE_NOTES.md --latest
+          echo "Created release $tag"
+
+      - name: Přiložení souborů k ručně vytvořenému vydání
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@v3
+        with:
+          files: |
+            dist/Antivir-Setup-*.exe
+            dist/Antivir-portable-*.zip
+            dist/*.sha256
