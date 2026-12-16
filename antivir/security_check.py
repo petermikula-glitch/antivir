@@ -405,6 +405,30 @@ def evaluate(data: dict) -> list[Check]:
     return checks
 
 
+# Kolik bodů skóre stojí jednotlivé problémy (vážnější oblasti mají vyšší váhu).
+STATUS_PENALTY = {BAD: 20, WARN: 8, INFO: 3}
+HEAVY = {"antivirus": 1.5, "defender_rtp": 1.5, "firewall": 1.25, "windows_update": 1.25, "backup": 1.25,
+         "uac": 1.25}
+
+
+def score(checks: list[Check]) -> tuple[int, list[tuple[str, int]]]:
+    """Skóre zabezpečení 0–100 a seznam (oblast, kolik bodů přidá oprava) od nejpřínosnějšího."""
+    gains = []
+    for c in checks:
+        penalty = STATUS_PENALTY.get(c.status, 0)
+        if penalty:
+            gains.append((c.title, int(round(penalty * HEAVY.get(c.id, 1.0)))))
+    gains.sort(key=lambda g: g[1], reverse=True)
+    return max(0, 100 - sum(g for _, g in gains)), gains
+
+
+def score_text(value: int, gains: list[tuple[str, int]]) -> str:
+    if not gains:
+        return f"Skóre zabezpečení: {value}/100 – výborně, vše je v pořádku."
+    tips = ", ".join(f"{t} (+{g})" for t, g in gains[:2])
+    return f"Skóre zabezpečení: {value}/100 – nejvíc pomůže: {tips}"
+
+
 def run_all(app_updates: list | None = None) -> list[Check]:
     return evaluate(gather(app_updates))
 

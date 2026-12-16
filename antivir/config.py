@@ -187,6 +187,12 @@ DEFAULTS: dict = {
     "native_toasts": True,
     "theme": "system",               # system / light / dark
     "scan_threads": 0,               # 0 = automaticky podle procesoru
+    # v1.6
+    "scan_macros": True,             # rozbor maker v dokumentech Office
+    "clipboard_guard": True,         # ochrana schránky (podvržené účty a adresy, nebezpečné odkazy)
+    "sysguard_enabled": True,        # hlídání spouštění, hosts, DNS a proxy v reálném čase
+    "wizard_done": None,
+    "security_score": None,          # [skóre, rada, čas]
     # Aktualizace aplikace z GitHub Releases
     "app_auto_update": True,
     "update_repo": "petermikula-glitch/antivir",

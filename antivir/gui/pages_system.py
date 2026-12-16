@@ -56,6 +56,7 @@ class SecurityPage(Page):
         self.app.run_bg(lambda: security_check.run_all(updates), done, error)
 
     def set_checks(self, checks: list[security_check.Check]) -> None:
+        self.app.set_security_score(checks)
         self.tree.delete(*self.tree.get_children())
         self.checks = {c.id: c for c in checks}
         for c in checks:

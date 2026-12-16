@@ -3,18 +3,16 @@
 from __future__ import annotations
 
 import hashlib
-import io
 import logging
 import os
 import re
 import threading
 import time
-import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable, Iterator
 
-from . import __version__, defender
+from . import __version__, archives, defender
 from .config import IS_WINDOWS, Settings, quarantine_dir
 from .heuristics import (
     EXECUTABLE_EXT,
@@ -27,6 +25,7 @@ from .heuristics import (
     check_name,
     check_script,
 )
+from .macros import check_macros
 from .signatures import SignatureDB
 from .yara_engine import YaraEngine
 
@@ -40,7 +39,9 @@ VERDICT_LABELS = {
     ERROR: "Chyba",
     SKIPPED: "Přeskočen",
 }
-MAX_ARCHIVE_MEMBERS = 2000
+MAX_ARCHIVE_MEMBERS = archives.MAX_MEMBERS
+# Uvnitř ISO/IMG je zástupce nebo skript téměř vždy návnada (ISO obchází značku „staženo z internetu“).
+IMAGE_LURE_EXT = (".lnk", ".js", ".jse", ".vbs", ".vbe", ".wsf", ".hta", ".cmd", ".bat", ".ps1", ".scr", ".url")
 TRUSTED_SIGNERS = ("Microsoft Windows", "Microsoft Corporation", "Microsoft Windows Publisher",
                    "Microsoft Windows Hardware Compatibility Publisher")
 
@@ -107,7 +108,7 @@ class Scanner:
     def generation(self) -> str:
         """Identifikace pravidel a nastavení – při změně se mezipaměť skenování zneplatní."""
         s = self.settings
-        flags = "".join("1" if s.get(k) else "0" for k in ("use_heuristics", "use_yara", "scan_archives"))
+        flags = "".join("1" if s.get(k) else "0" for k in ("use_heuristics", "use_yara", "scan_archives", "scan_macros"))
         yara_fp = getattr(self.yara, "fingerprint", "") if self.yara is not None and self.yara.available else "-"
         return f"{__version__}|{flags}|{s.get('max_file_size_mb')}|{yara_fp}"
 
@@ -140,29 +141,33 @@ class Scanner:
             findings += check_name(display_path)
             findings += check_script(display_path, data)
             findings += check_autorun_inf(display_path, data)
+            if self.settings.get("scan_macros"):
+                findings += check_macros(display_path, data)
         if self.yara is not None and self.settings.get("use_yara") and not is_yara_rules(display_path, data):
             findings += self.yara.match(data)
         return findings, sha
 
-    def _scan_zip(self, path: str, data: bytes) -> list[Finding]:
+    def _scan_archive(self, path: str, data: bytes, depth: int = 0) -> list[Finding]:
+        """Obsah archivu ZIP/7z/RAR nebo obrazu disku ISO (vnořené archivy do hloubky 2)."""
+        kind = archives.kind_of(data)
+        if kind is None or depth > 2:
+            return []
         findings: list[Finding] = []
         max_size = self.settings.get("max_file_size_mb") * 1024 * 1024
-        try:
-            with zipfile.ZipFile(io.BytesIO(data)) as zf:
-                for i, info in enumerate(zf.infolist()):
-                    if i >= MAX_ARCHIVE_MEMBERS:
-                        break
-                    if info.is_dir() or info.flag_bits & 0x1 or info.file_size > max_size:
-                        continue
-                    try:
-                        member = zf.read(info)
-                    except Exception:
-                        continue
-                    inner, _ = self._scan_bytes(info.filename, member)
-                    for f in inner:
-                        findings.append(Finding(f.severity, f.engine, f"{f.name} (v archivu: {info.filename})"))
-        except (zipfile.BadZipFile, OSError, RuntimeError, NotImplementedError):
-            pass
+        risky_inside = []
+        for member in archives.members(kind, data, path if depth == 0 else "", max_size):
+            if kind == archives.ISO and member.name.lower().endswith(IMAGE_LURE_EXT):
+                risky_inside.append(member.name)
+            if member.data is None:
+                continue
+            inner, _ = self._scan_bytes(member.name, member.data)
+            inner += self._scan_archive(member.name, member.data, depth + 1)
+            for f in inner:
+                findings.append(Finding(f.severity, f.engine, f"{f.name} (v archivu: {member.name})"))
+        if risky_inside and self.settings.get("use_heuristics"):
+            findings.append(Finding(SUSPICIOUS, "heuristika",
+                                    "Obraz disku obsahuje zástupce nebo skript (" + ", ".join(risky_inside[:3])
+                                    + ") – častý způsob šíření malwaru"))
         return findings
 
     # --------------------------------------------------------------- soubory
@@ -182,12 +187,12 @@ class Scanner:
             return ScanResult(path, ERROR, error=exc.strerror or str(exc))
 
         findings, sha = self._scan_bytes(path, data)
-        if self.settings.get("scan_archives") and data[:4] == b"PK\x03\x04":
-            findings += self._scan_zip(path, data)
+        if self.settings.get("scan_archives"):
+            findings += self._scan_archive(path, data)
 
         if use_defender and not any(f.severity == MALWARE for f in findings):
             ext = Path(path).suffix.lower()
-            if ext in EXECUTABLE_EXT or ext in SCRIPT_EXT or data[:2] == b"MZ" or data[:4] == b"PK\x03\x04":
+            if ext in EXECUTABLE_EXT or ext in SCRIPT_EXT or data[:2] == b"MZ" or archives.kind_of(data):
                 detected, threat = defender.scan_file(path)
                 if detected:
                     findings.append(Finding(MALWARE, "defender", threat or "hrozba"))
@@ -220,7 +225,8 @@ class Scanner:
                 head = fh.read(4)
         except OSError:
             return False
-        return head[:2] == b"MZ" or head == b"PK\x03\x04" or head == b"\x7fELF"
+        return head[:2] == b"MZ" or head == b"PK\x03\x04" or head == b"\x7fELF" or head == b"7z\xbc\xaf" \
+            or head == b"Rar!" or head == b"\xd0\xcf\x11\xe0"
 
     def iter_files(self, targets: Iterable[str]) -> Iterator[str]:
         exclusions = list(self.settings.get("exclusions") or []) + [str(quarantine_dir())]

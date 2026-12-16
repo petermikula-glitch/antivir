@@ -7,6 +7,7 @@ import logging.handlers
 from pathlib import Path
 
 from .behavior import BehaviorMonitor
+from .clipboard import ClipboardGuard, ClipboardMonitor
 from .privacy import DeviceGuard
 from .config import Settings, data_dir, quarantine_dir, resource_dir, user_rules_dir
 from .netshield import Blocklist, NetworkShield
@@ -16,6 +17,7 @@ from .realtime import RealtimeProtector
 from .scancache import ScanCache
 from .scanner import Scanner
 from .signatures import SignatureDB
+from .sysguard import SystemGuard
 from .yara_engine import YaraEngine
 
 
@@ -50,6 +52,8 @@ class Engine:
         self.netshield = NetworkShield(self.settings, self.blocklist)
         self.behavior = BehaviorMonitor(self.settings)
         self.devices = DeviceGuard()
+        self.sysguard = SystemGuard(self.settings)
+        self.clipboard = ClipboardMonitor(ClipboardGuard(blocklist=self.blocklist))
 
     def rule_dirs(self) -> list[Path]:
         dirs = [resource_dir() / "rules", user_rules_dir()]

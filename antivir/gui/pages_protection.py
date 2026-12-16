@@ -36,7 +36,7 @@ class ProtectionPage(Page):
 
         # --------------------------------------------------- souborový štít
         tab = ttk.Frame(nb, padding=14)
-        nb.add(tab, text="Souborový štít")
+        nb.add(tab, text="Soubory")
         shield_header(tab, "realtime", "Zapnout souborový štít (kontrola nových a změněných souborů)")
         ttk.Label(tab, text="Sledované složky (nové soubory se v nich okamžitě kontrolují):").pack(anchor="w")
         self.watch_lb = folder_list(tab, s.get("watch_folders"), self._set_watch)
@@ -65,7 +65,7 @@ class ProtectionPage(Page):
 
         # --------------------------------------------------------- síťový štít
         tab = ttk.Frame(nb, padding=14)
-        nb.add(tab, text="Síťový štít")
+        nb.add(tab, text="Síť")
         shield_header(tab, "netshield", "Zapnout síťový štít")
         ttk.Label(tab, style="Sub.TLabel", wraplength=780, text=(
             "Každých pár sekund kontroluje síťová spojení všech programů a navštívené domény. Když se "
@@ -77,7 +77,7 @@ class ProtectionPage(Page):
 
         # ------------------------------------------------------------- USB
         tab = ttk.Frame(nb, padding=14)
-        nb.add(tab, text="USB štít")
+        nb.add(tab, text="USB")
         shield_header(tab, "usb", "Automaticky kontrolovat připojené flash disky a paměťové karty")
         ttk.Label(tab, style="Sub.TLabel", wraplength=780, text=(
             "Po připojení vyměnitelného disku se spustí jeho kontrola, včetně odhalení škodlivých souborů "
@@ -85,7 +85,7 @@ class ProtectionPage(Page):
 
         # ---------------------------------------------------------- chování
         tab = ttk.Frame(nb, padding=14)
-        nb.add(tab, text="Štít chování")
+        nb.add(tab, text="Chování")
         shield_header(tab, "behavior", "Sledovat chování nově spuštěných programů")
         ttk.Label(tab, style="Sub.TLabel", wraplength=780, justify="left", text=(
             "Zachytí typické kroky útoků: dokument Office nebo PDF spouští příkazový řádek či PowerShell "
@@ -102,7 +102,7 @@ class ProtectionPage(Page):
 
         # ------------------------------------------------ kamera a mikrofon
         tab = ttk.Frame(nb, padding=14)
-        nb.add(tab, text="Kamera a mikrofon")
+        nb.add(tab, text="Kamera")
         shield_header(tab, "devices", "Upozornit, když neznámá aplikace zapne kameru nebo mikrofon")
         ttk.Label(tab, style="Sub.TLabel", wraplength=780, justify="left", text=(
             "Antivir sleduje záznamy Windows o použití kamery a mikrofonu. Když je zapne aplikace, kterou "
@@ -122,6 +122,28 @@ class ProtectionPage(Page):
                                         ("last", "Naposledy", 140), ("state", "Stav", 110),
                                         ("path", "Umístění", 360)], height=7, selectmode="browse")
         self._dev_loaded = False
+
+        # --------------------------------------------------- hlídač systému
+        tab = ttk.Frame(nb, padding=14)
+        nb.add(tab, text="Systém")
+        shield_header(tab, "sysguard", "Hlídat změny, které dělá malware (spouštění, služby, hosts, DNS, proxy)")
+        ttk.Label(tab, style="Sub.TLabel", wraplength=780, justify="left", text=(
+            "Malware se skoro vždy zapíše do automatického spuštění, aby přežil restart, a často přesměruje "
+            "weby přes soubor hosts, DNS nebo proxy. Antivir na takovou změnu reaguje hned: nový program po "
+            "spuštění (registr, složka Po spuštění), novou službu nebo ovladač zkontroluje, ověří podpis a "
+            "nabídne spouštění vypnout. Naplánované úlohy kontroluje každých 10 minut. Změny provedené, když "
+            "Antivir neběžel, ohlásí po jeho spuštění. Programy podepsané známým vydavatelem jen zaznamená.")
+            ).pack(anchor="w", pady=(0, 8))
+
+        # ------------------------------------------------- ochrana schránky
+        tab = ttk.Frame(nb, padding=14)
+        nb.add(tab, text="Schránka")
+        shield_header(tab, "clipboard", "Chránit schránku (podvržené účty a adresy, nebezpečné odkazy)")
+        ttk.Label(tab, style="Sub.TLabel", wraplength=780, justify="left", text=(
+            "Některý malware hlídá schránku a zkopírované číslo účtu, IBAN nebo adresu kryptoměnové peněženky "
+            "okamžitě nahradí svou – peníze pak pošlete útočníkovi. Antivir pozná, když se zkopírovaná adresa "
+            "hned změní na jinou, upozorní vás a nabídne vrátit původní. Zkopírované odkazy porovná se seznamem "
+            "nebezpečných webů. Obsah schránky se nikam neodesílá a neukládá.")).pack(anchor="w", pady=(0, 8))
 
         # ---------------------------------------------------------- události
         tab = ttk.Frame(nb, padding=14)

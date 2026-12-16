@@ -30,7 +30,8 @@ log = logging.getLogger(__name__)
 
 AUTO_UPDATE_HOURS = 12
 SHIELD_KEYS = {"realtime": "realtime_enabled", "ransomware": "ransomware_enabled", "netshield": "netshield_enabled",
-               "usb": "usb_autoscan", "behavior": "behavior_enabled", "devices": "device_guard_enabled"}
+               "usb": "usb_autoscan", "behavior": "behavior_enabled", "devices": "device_guard_enabled",
+               "sysguard": "sysguard_enabled", "clipboard": "clipboard_guard"}
 
 
 
@@ -99,6 +100,8 @@ class App:
         engine.netshield.on_alert = lambda a: self.post(self._on_net_alert, a)
         engine.behavior.on_alert = lambda a: self.post(self._on_behavior_alert, a)
         engine.devices.on_start = lambda u: self.post(self._on_device_use, u)
+        engine.sysguard.on_alert = lambda a: self.post(self._on_sys_alert, a)
+        engine.clipboard.guard.on_alert = lambda a: self.post(self._on_clipboard_alert, a)
         self._vt: VirusTotal | None = None
 
         # ---------------------------------------------------------- rozvržení
@@ -161,6 +164,8 @@ class App:
         root.after(20000, self._scheduler_tick)
         root.after(30000, self._maybe_app_update)
         root.after(1000, self._ipc_tick)
+        root.after(800, self._maybe_wizard)
+        root.after(90000, self._maybe_security_score)
         if scan_paths:
             root.after(1200, lambda: self.scan_from_shell(scan_paths))
 
@@ -221,6 +226,46 @@ class App:
         self.root.deiconify()
         self.root.lift()
         self.root.focus_force()
+        self.root.after(300, self._maybe_wizard)
+
+    # ------------------------------------------------------------- průvodce
+    def open_wizard(self) -> None:
+        from .wizard import SetupWizard
+
+        win = getattr(self, "_wizard", None)
+        if win is not None and win.top.winfo_exists():
+            win.top.lift()
+            return
+        self._wizard = SetupWizard(self)
+
+    def _maybe_wizard(self) -> None:
+        """Při prvním spuštění nabídne průvodce (jen když je okno vidět)."""
+        if self.settings.get("wizard_done") or not self.window_visible():
+            return
+        if self.settings.get("abusech_auth_key"):
+            self.settings.set("wizard_done", True)  # aktualizace ze starší verze – už nastaveno
+            return
+        self.open_wizard()
+
+    def apply_restored_settings(self, changed: list[str]) -> None:
+        """Po obnovení zálohy zapne/vypne/restartuje dotčené štíty a obnoví stránky."""
+        restart = {"realtime": {"watch_folders", "watch_email_attachments"},
+                   "ransomware": {"ransomware_folders", "ransomware_canaries"}}
+        for name, key in SHIELD_KEYS.items():
+            if key in changed:
+                if self.settings.get(key):
+                    if not self.shield_running(name):
+                        self._start_shield(name)
+                elif self.shield_running(name):
+                    self._stop_shield(name)
+            elif restart.get(name, set()) & set(changed):
+                self.restart_shield(name)
+        for key, var in self.pages["settings"].vars.items():
+            var.set(bool(self.settings.get(key)))
+        if "abusech_auth_key" in changed:
+            self.pages["update"].key_var.set(self.settings.get("abusech_auth_key") or "")
+        self.pages["protection"].reload_lists()
+        self.refresh_status()
 
     def window_visible(self) -> bool:
         return self.root.state() != "withdrawn"
@@ -239,7 +284,7 @@ class App:
         e = self.engine
         try:
             if name == "realtime":
-                e.realtime.start(self.settings.get("watch_folders"))
+                e.realtime.start()  # složky z nastavení + přílohy e-mailů
             elif name == "ransomware":
                 e.ransomware.start(self.settings.get("ransomware_folders"))
             elif name == "netshield":
@@ -250,6 +295,10 @@ class App:
                 e.behavior.start()
             elif name == "devices":
                 e.devices.start()
+            elif name == "sysguard":
+                e.sysguard.start()
+            elif name == "clipboard":
+                e.clipboard.start()
         except Exception as exc:
             log.error("Štít %s se nepodařilo spustit: %s", name, exc)
 
@@ -268,12 +317,17 @@ class App:
             e.behavior.stop()
         elif name == "devices":
             e.devices.stop()
+        elif name == "sysguard":
+            e.sysguard.stop()
+        elif name == "clipboard":
+            e.clipboard.stop()
 
     def shield_running(self, name: str) -> bool:
         e = self.engine
         return {"realtime": e.realtime.running, "ransomware": e.ransomware.running,
                 "netshield": e.netshield.running, "usb": self.usb.running, "behavior": e.behavior.running,
-                "devices": e.devices.running}[name]
+                "devices": e.devices.running, "sysguard": e.sysguard.running,
+                "clipboard": e.clipboard.running}[name]
 
     def set_shield(self, name: str, enabled: bool) -> None:
         self.settings.set(SHIELD_KEYS[name], enabled)
@@ -298,6 +352,8 @@ class App:
                   "behavior": "štít chování"}
         if IS_WINDOWS:
             labels["devices"] = "ochrana kamery a mikrofonu"
+            labels["sysguard"] = "hlídač systému"
+            labels["clipboard"] = "ochrana schránky"
         off = [n for n in labels if not self.shield_running(n)]
         if off:
             return ORANGE, "Ochrana je částečně vypnutá", "Vypnuto: " + ", ".join(labels[n] for n in off)
@@ -615,6 +671,131 @@ class App:
             self.notify("Podezřelé chování programu", f"{alert.name}: {alert.title}")
 
     # ------------------------------------------------- kamera a mikrofon
+    # ------------------------------------------------------ hlídač systému
+    def _on_sys_alert(self, a) -> None:
+        from .. import autoruns, hijack
+
+        if a.kind in ("hosts", "proxy", "dns"):
+            self.add_event("Hlídač systému", a.title, "Upozornění", a.detail, "suspicious")
+            if a.kind == "hosts":
+                fix = ("Obnovit výchozí soubor hosts", lambda: self.run_bg(
+                    hijack.reset_hosts, lambda ok: log.info("Obnova hosts: %s", "OK" if ok else "zrušeno/selhalo")))
+            elif a.kind == "proxy":
+                fix = ("Vypnout proxy", lambda: self.run_bg(hijack.disable_proxy, lambda ok: None))
+            else:
+                fix = ("Otevřít nastavení sítě", lambda: winutil.open_uri("ms-settings:network-status"))
+            msg = (a.detail + "\n\nPokud jste tuto změnu sami neprovedli (nebo neinstalovali VPN či firemní "
+                   "software), mohl ji udělat malware.")
+            self._alert(a.title, a.detail[:200], a.title, msg, [fix, ("Je to v pořádku", None)])
+            return
+
+        def work():
+            res = sig = None
+            if a.path and os.path.isfile(a.path):
+                res = self.engine.scanner.scan_file(a.path, use_defender=True)
+                sig = winutil.get_signatures([a.path]).get(os.path.normcase(a.path))
+            return res, sig
+
+        def done(r):
+            res, sig = r
+            sig_label = winutil.signature_label(sig) if sig else ("" if IS_WINDOWS else "")
+            signed = bool(sig) and sig[0] == "Valid"
+            low = (a.path or "").lower()
+            unusual = any(d in low for d in autoruns.UNUSUAL_DIRS)
+            threat = res is not None and res.is_threat
+            details = [a.detail]
+            if a.path:
+                details.append(f"Soubor: {a.path}")
+            if sig_label:
+                details.append(f"Podpis: {sig_label}")
+            if res is not None:
+                details.append("Kontrola: " + (res.description if threat else "bez nálezu"))
+            if unusual:
+                details.append("Umístění je neobvyklé (dočasné nebo veřejné složky používá hlavně malware).")
+            text = "\n".join(details)
+            tag = "malware" if threat and res.verdict == "malware" else ("suspicious" if threat or unusual
+                                                                         or not signed else "info")
+            self.add_event("Hlídač systému", a.title.split(": ", 1)[-1], "Nová položka", text.replace("\n", "; "),
+                           tag, count=tag == "malware")
+            if signed and not threat and not unusual:
+                self.notify(a.title, f"{sig_label}", actions=[("Zobrazit", "system")])
+                return
+            buttons = []
+            if a.entry is not None:
+                def disable():
+                    ok = autoruns.disable(a.entry)
+                    if ok and threat and a.path:
+                        try:
+                            self.engine.quarantine.add(a.path, f"hlídač systému: {res.description}", res.sha256)
+                            self.pages["quarantine"].refresh()
+                        except OSError as exc:
+                            log.error("Karanténa %s selhala: %s", a.path, exc)
+                    if not ok:
+                        messagebox.showerror(APP_NAME, "Automatické spuštění se nepodařilo vypnout.")
+                buttons.append(("Vypnout a dát do karantény" if threat else "Vypnout spouštění", disable))
+            elif a.kind == "service":
+                buttons.append(("Otevřít Služby", lambda: winutil.open_file("services.msc")))
+            if a.path and os.path.isfile(a.path) and not threat:
+                buttons.append(("Ověřit na VirusTotal", lambda: self.vt_check_file(
+                    a.path, res.sha256 if res else None,
+                    lambda v: messagebox.showinfo(APP_NAME, getattr(v, "summary", str(v))))))
+            buttons.append(("Ponechat", None))
+            msg = text + ("\n\nMalware se takto zapisuje, aby se spouštěl s Windows. Pokud jste právě "
+                          "neinstalovali program, který tomu odpovídá, spouštění vypněte.")
+            self._alert(a.title, sig_label or a.detail[:200], a.title, msg, buttons)
+
+        self.run_bg(work, done, lambda exc: log.error("Hlídač systému: %s", exc))
+
+    # ------------------------------------------------------- ochrana schránky
+    def _on_clipboard_alert(self, a) -> None:
+        if a.kind == "link":
+            self.add_event("Ochrana schránky", "odkaz", "Upozornění", a.detail, "suspicious")
+            self.notify(a.title, a.detail, important=True)
+            return
+        self.add_event("Ochrana schránky", a.process or "?", "Poplach", a.detail, "malware")
+
+        def restore():
+            ok = self.engine.clipboard.restore(a.original)
+            log.info("Schránka: původní obsah %s", "vrácen" if ok else "se nepodařilo vrátit")
+
+        buttons = [("Vrátit původní obsah", restore)]
+        if a.pid and a.exe:
+            def kill_q():
+                restore()
+                processes.terminate(a.pid)
+                try:
+                    self.engine.quarantine.add(a.exe, "ochrana schránky: podvržení platební adresy")
+                    self.pages["quarantine"].refresh()
+                except OSError as exc:
+                    messagebox.showerror(APP_NAME, f"Soubor nelze přesunout do karantény: {exc}")
+            buttons.insert(0, ("Ukončit program a dát do karantény", kill_q))
+        buttons.append(("Zavřít", None))
+        msg = a.detail + (f"\n\nProgram: {a.process} (PID {a.pid})\n{a.exe}" if a.pid else "")
+        self._alert(a.title, a.detail[:200], a.title, msg, buttons)
+
+    # --------------------------------------------------- skóre zabezpečení
+    def set_security_score(self, checks) -> None:
+        from .. import security_check
+
+        if not checks:
+            return
+        value, gains = security_check.score(checks)
+        self.settings.set("security_score", [value, security_check.score_text(value, gains), time.time()])
+        self.pages["overview"].refresh()
+
+    def _maybe_security_score(self) -> None:
+        """Jednou denně zjistí skóre zabezpečení na pozadí (pro Přehled)."""
+        from .. import security_check
+
+        if self._closing or not IS_WINDOWS:
+            return
+        sc = self.settings.get("security_score")
+        if not (isinstance(sc, list) and len(sc) >= 3 and time.time() - float(sc[2]) < 86400) \
+                and not self.pages["scan"].is_scanning:
+            self.run_bg(lambda: security_check.run_all(self.pages["tools"].updates), self.set_security_score,
+                        lambda exc: log.debug("Skóre zabezpečení: %s", exc))
+        self.root.after(6 * 3600 * 1000, self._maybe_security_score)
+
     def _on_device_use(self, use: DeviceUse) -> None:
         what = DEVICES.get(use.device, use.device)
         what_acc = DEVICES_ACC.get(use.device, what)

@@ -67,6 +67,10 @@ jobs:
           --collect-submodules antivir
           --collect-submodules send2trash
           --collect-submodules truststore
+          --collect-submodules py7zr
+          --collect-submodules pycdlib
+          --collect-all oletools
+          --collect-submodules msoffcrypto
           run_antivir.py
 
       - name: Kontrola sestaveného programu
@@ -74,6 +78,9 @@ jobs:
         run: |
           if (-not (Test-Path dist\Antivir\Antivir.exe)) { throw "Antivir.exe chybí" }
           Get-ChildItem -Recurse dist\Antivir\_internal\antivir\rules
+          $p = Start-Process -FilePath dist\Antivir\Antivir.exe -ArgumentList "selftest", "$PWD\selftest.txt" -Wait -PassThru
+          Get-Content selftest.txt
+          if ($p.ExitCode -ne 0) { throw "Sestavený program neprošel vlastním testem" }
 
       - name: Instalátor (Inno Setup)
         shell: pwsh

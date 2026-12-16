@@ -80,6 +80,48 @@ def cmd_quarantine(args) -> int:
     return 0
 
 
+SELFTEST_MODULES = ("yara", "watchdog.observers", "psutil", "PIL.Image", "pystray", "send2trash", "truststore",
+                    "py7zr", "pycdlib", "oletools.olevba")
+
+
+def cmd_selftest(args) -> int:
+    """Kontrola sestaveného programu: načtou se všechny volitelné knihovny a projde ukázkový archiv 7z."""
+    import importlib
+    import io
+
+    lines, ok = [], True
+    for name in SELFTEST_MODULES:
+        if name == "pystray" and sys.platform != "win32":
+            continue
+        try:
+            importlib.import_module(name)
+            lines.append(f"OK   {name}")
+        except Exception as exc:  # noqa: BLE001 – hlásíme cokoli
+            ok = False
+            lines.append(f"FAIL {name}: {exc!r}")
+    try:
+        import py7zr
+
+        from . import archives
+
+        buf = io.BytesIO()
+        with py7zr.SevenZipFile(buf, "w") as zf:
+            zf.writestr(b"selftest", "a.txt")
+        got = [(m.name, m.data) for m in archives.members("7z", buf.getvalue(), "selftest.7z", 1 << 20)]
+        assert got == [("a.txt", b"selftest")], got
+        lines.append("OK   7z round-trip")
+    except Exception as exc:  # noqa: BLE001
+        ok = False
+        lines.append(f"FAIL 7z round-trip: {exc!r}")
+    text = "\n".join(lines) + "\n"
+    if args.output:
+        with open(args.output, "w", encoding="utf-8") as fh:
+            fh.write(text)
+    elif sys.stdout is not None:
+        print(text, end="")
+    return 0 if ok else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     # Konzole ve Windows nemusí umět češtinu – neznámé znaky nahradíme.
     for stream in (sys.stdout, sys.stderr):
@@ -114,6 +156,10 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(func=cmd_quarantine)
 
     sub.add_parser("gui", help="spustit grafické rozhraní")
+
+    p = sub.add_parser("selftest", help=argparse.SUPPRESS)
+    p.add_argument("output", nargs="?")
+    p.set_defaults(func=cmd_selftest)
 
     args = parser.parse_args(argv)
     if args.command in (None, "gui"):

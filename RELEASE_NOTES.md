@@ -1,3 +1,21 @@
+## Antivir 1.6.0
+
+**Lepší detekce**
+- **Archivy 7z a RAR a obrazy disku ISO/IMG** se kontrolují stejně jako ZIP, včetně vnořených archivů. Obraz disku se zástupcem nebo skriptem (oblíbený trik podvodných e-mailů) se označí jako podezřelý. U archivů s heslem se zkontrolují aspoň názvy souborů. RAR se čte nástrojem `tar.exe` z Windows 10/11.
+- **Makra v dokumentech Office**: rozbor maker VBA a Excel 4.0. Makro, které se samo spustí a stahuje nebo spouští programy, se označí jako škodlivé; pozná i skrytý upravený kód (VBA stomping).
+- **Ochrana schránky** (nový štít): pozná, když malware po zkopírování podvrhne číslo účtu, IBAN nebo adresu kryptoměnové peněženky, nabídne vrátit původní obsah a program ukončit. Upozorní i na zkopírovaný nebezpečný odkaz.
+
+**Ochrana na pozadí**
+- **Hlídač systému** (nový štít): okamžitě hlásí nový program v automatickém spuštění, novou službu nebo ovladač, změnu souboru hosts, zapnutí proxy a změnu DNS serverů; naplánované úlohy kontroluje každých 10 minut. Neznámý program hned zkontroluje a nabídne vypnout jeho spuštění a dát ho do karantény.
+
+**Pohodlí**
+- **Průvodce prvním spuštěním**: Auth-Key pro databázi virů, klíč VirusTotal a doporučené nastavení.
+- **Skóre zabezpečení 0–100** na Přehledu s radou, co nejvíc pomůže.
+- **Záloha a obnovení nastavení** (Nastavení → Záloha a průvodce).
+- Oprava: souborový štít v aplikaci nově opravdu hlídá i přílohy e-mailů (ve verzi 1.5.0 se tyto složky omylem vynechaly).
+
+Instalace: stáhněte `Antivir-Setup-1.6.0.exe` níže. Nainstalované verze od 1.2.0 se aktualizují samy.
+
 ## Antivir 1.5.0
 
 **Méně planých poplachů a lepší detekce**

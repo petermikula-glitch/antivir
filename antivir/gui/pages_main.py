@@ -12,7 +12,7 @@ from tkinter import filedialog, messagebox, ttk
 from .. import APP_NAME, autoruns, cleaner, processes, security_check, software_updater, winutil
 from ..config import full_scan_targets, quick_scan_targets
 from ..scanner import VERDICT_LABELS, ScanResult, ScanSummary
-from .common import BORDER, CARD, FONT, GRAY, GREEN, RED, Page, make_tree, px
+from .common import BORDER, CARD, FONT, GRAY, GREEN, ORANGE, RED, Page, make_tree, px
 
 log = logging.getLogger(__name__)
 
@@ -25,6 +25,8 @@ SHIELDS = [
     ("usb", "USB štít", "Zkontroluje připojené flash disky"),
     ("behavior", "Štít chování", "Zastaví podezřelé příkazy"),
     ("devices", "Kamera a mikrofon", "Upozorní na špehování"),
+    ("sysguard", "Hlídač systému", "Spouštění, služby, hosts a DNS"),
+    ("clipboard", "Ochrana schránky", "Podvržené účty a nebezpečné odkazy"),
 ]
 
 
@@ -47,6 +49,10 @@ class OverviewPage(Page):
         self.status_sub.pack(fill="x")
         self.stats = tk.Label(txt, text="", bg=CARD, fg=GRAY, font=(FONT, 9), anchor="w", justify="left")
         self.stats.pack(fill="x", pady=(8, 0))
+        self.score_lbl = tk.Label(txt, text="", bg=CARD, fg=GRAY, font=(FONT, 9, "bold"), anchor="w",
+                                  justify="left", cursor="hand2")
+        self.score_lbl.pack(fill="x", pady=(4, 0))
+        self.score_lbl.bind("<Button-1>", lambda e: app.show_page("security"))
         btns = tk.Frame(card, bg=CARD)
         btns.pack(side="right", padx=20)
         self.smart_btn = ttk.Button(btns, text="Inteligentní kontrola", style="Accent.TButton",
@@ -116,6 +122,13 @@ class OverviewPage(Page):
             + f"Poslední sken: {s.get('last_scan') or 'zatím neproběhl'}"
             + f"   •   Zablokovaných hrozeb celkem: {s.get('stats_blocked') or 0}"
         ))
+        sc = s.get("security_score")
+        if isinstance(sc, list) and len(sc) >= 2:
+            value = int(sc[0])
+            self.score_lbl.configure(text=str(sc[1]) + "  ›",
+                                     fg=GREEN if value >= 85 else (ORANGE if value >= 60 else RED))
+        else:
+            self.score_lbl.configure(text="Skóre zabezpečení: zatím nezjištěno – klikněte pro kontrolu  ›", fg=GRAY)
         for key, _, _ in SHIELDS:
             running = self.app.shield_running(key)
             self.shield_vars[key].set(running)
