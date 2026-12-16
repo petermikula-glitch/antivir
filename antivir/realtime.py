@@ -9,7 +9,8 @@ import time
 from dataclasses import dataclass
 from typing import Callable
 
-from .config import Settings
+from . import motw
+from .config import IS_WINDOWS, Settings
 from .quarantine import Quarantine
 from .scanner import Scanner, ScanResult
 
@@ -30,7 +31,24 @@ SETTLE_SECONDS = 1.5
 @dataclass
 class RealtimeEvent:
     result: ScanResult
-    action: str  # "quarantined", "detected", "quarantine_failed"
+    action: str  # "quarantined", "detected", "quarantine_failed", "downloaded" (čistý program z internetu)
+    origin: motw.MotW | None = None
+
+
+def attachment_folders() -> list[str]:
+    """Složky, kam Outlook ukládá otevřené přílohy e-mailů."""
+    if not IS_WINDOWS:
+        return []
+    local = os.environ.get("LOCALAPPDATA", "")
+    if not local:
+        return []
+    candidates = [
+        os.path.join(local, "Microsoft", "Windows", "INetCache", "Content.Outlook"),   # klasický Outlook
+        os.path.join(local, "Microsoft", "Olk", "Attachments"),                         # nový Outlook
+        os.path.join(local, "Packages", "microsoft.windowscommunicationsapps_8wekyb3d8bbwe",
+                     "LocalState", "Files"),                                            # Pošta Windows
+    ]
+    return [c for c in candidates if os.path.isdir(c)]
 
 
 class _Handler(FileSystemEventHandler):
@@ -69,6 +87,7 @@ class RealtimeProtector:
         self._stop = threading.Event()
         self._worker: threading.Thread | None = None
         self.watched: list[str] = []
+        self._downloads_seen: dict[str, float] = {}
 
     @property
     def available(self) -> bool:
@@ -83,7 +102,11 @@ class RealtimeProtector:
         self.stop()
         if Observer is None:
             raise RuntimeError("balíček watchdog není nainstalován")
-        folders = folders if folders is not None else self.settings.get("watch_folders")
+        if folders is None:
+            folders = list(self.settings.get("watch_folders"))
+            if self.settings.get("watch_email_attachments"):
+                low = {f.lower() for f in folders}
+                folders += [f for f in attachment_folders() if f.lower() not in low]
         observer = Observer()
         handler = _Handler(self)
         watched = []
@@ -155,8 +178,17 @@ class RealtimeProtector:
         return self._check(path)
 
     def _check(self, path: str) -> RealtimeEvent | None:
-        result = self.scanner.scan_file(path, use_defender=bool(self.settings.get("defender_realtime")))
+        origin = motw.read(path) if self.settings.get("motw_check") and motw.is_risky(path) else None
+        downloaded = origin is not None and origin.from_internet
+        # Programy z internetu vždy ověří i Defender, i když je to pro ostatní soubory vypnuté.
+        result = self.scanner.scan_file(
+            path, use_defender=bool(self.settings.get("defender_realtime")) or downloaded)
         if not result.is_threat:
+            if downloaded and result.sha256 and self._first_download(result.sha256):
+                event = RealtimeEvent(result, "downloaded", origin)
+                log.info("Stažený soubor z %s: %s – bez nálezu", origin.source, path)
+                self._emit(event)
+                return event
             return None
         action = "detected"
         if result.verdict == "malware" and self.settings.get("auto_quarantine"):
@@ -167,10 +199,24 @@ class RealtimeProtector:
                 log.error("Karanténa selhala pro %s: %s", path, exc)
                 action = "quarantine_failed"
         log.warning("Reálný čas: %s – %s (%s)", path, result.description, action)
-        event = RealtimeEvent(result, action)
+        event = RealtimeEvent(result, action, origin)
+        self._emit(event)
+        return event
+
+    def _first_download(self, sha256: str) -> bool:
+        """Každý stažený soubor hlásit jen jednou (zápis vyvolá více událostí)."""
+        now = time.monotonic()
+        with self._lock:
+            if len(self._downloads_seen) > 2000:
+                self._downloads_seen = {k: v for k, v in self._downloads_seen.items() if now - v < 3600}
+            if now - self._downloads_seen.get(sha256, -1e9) < 3600:
+                return False
+            self._downloads_seen[sha256] = now
+            return True
+
+    def _emit(self, event: RealtimeEvent) -> None:
         if self.on_event:
             try:
                 self.on_event(event)
             except Exception:
                 log.exception("Chyba v obsluze události")
-        return event

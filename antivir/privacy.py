@@ -159,6 +159,7 @@ class DeviceGuard:
         self.interval = interval
         self.reader = reader
         self._active: set[tuple[str, str]] = set()
+        self._idle = 0
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -183,11 +184,39 @@ class DeviceGuard:
         self._thread = None
 
     def _loop(self) -> None:
-        while not self._stop.wait(self.interval):
+        watcher = None
+        if self.reader is read_usage:
             try:
-                self.poll()
-            except Exception as exc:  # pragma: no cover
-                log.debug("Ochrana kamery: %s", exc)
+                from .winutil import RegistryWatcher
+
+                watcher = RegistryWatcher([f"{CONSENT}\\{d}" for d in DEVICES])
+                log.info("Ochrana kamery a mikrofonu: čeká na události Windows (bez dotazování)")
+            except Exception as exc:
+                log.info("Ochrana kamery a mikrofonu: oznámení o změnách nejsou k dispozici (%s), "
+                         "kontroluji každé %g s", exc, self.interval)
+        try:
+            while not self._stop.is_set():
+                if watcher is not None:
+                    try:
+                        # Změna v registru = zapnutí/vypnutí zařízení. Pojistně kontrolujeme i jednou za minutu.
+                        changed = watcher.wait(1.0)
+                    except OSError as exc:  # pragma: no cover - jen Windows
+                        log.debug("Ochrana kamery: %s – přecházím na dotazování", exc)
+                        watcher.close()
+                        watcher = None
+                        continue
+                    self._idle = 0 if changed else self._idle + 1
+                    if not changed and self._idle % 60:
+                        continue
+                elif self._stop.wait(self.interval):
+                    break
+                try:
+                    self.poll()
+                except Exception as exc:  # pragma: no cover
+                    log.debug("Ochrana kamery: %s", exc)
+        finally:
+            if watcher is not None:
+                watcher.close()
 
     def poll(self) -> list[DeviceUse]:
         uses = [u for u in self.reader() if u.active]

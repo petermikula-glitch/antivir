@@ -199,7 +199,17 @@ def update_signatures(
     return added
 
 
-def update_network_lists(blocklist, auth_key: str = "", progress: ProgressFn | None = None) -> int:
-    """Aktualizuje seznamy nebezpečných IP adres a domén pro síťový štít."""
+def update_network_lists(blocklist, auth_key: str = "", progress: ProgressFn | None = None,
+                         sigdb: SignatureDB | None = None) -> int:
+    """Aktualizuje seznamy nebezpečných IP adres a domén pro síťový štít.
+
+    Otisky malwaru z ThreatFoxu se zároveň přidají do databáze virů (`blocklist.hashes_added`)."""
     key = (auth_key or "").strip()
-    return blocklist.update(lambda url, dest: _download(url, dest, key), progress, auth_key=key)
+    blocklist.hashes_added = 0
+    try:
+        return blocklist.update(lambda url, dest: _download(url, dest, key), progress, auth_key=key)
+    finally:
+        hashes = getattr(blocklist, "hashes", None)
+        if sigdb is not None and hashes:
+            blocklist.hashes_added = sigdb.add_many(hashes)
+            log.info("ThreatFox: přidáno %d otisků malwaru", blocklist.hashes_added)

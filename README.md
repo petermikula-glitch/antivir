@@ -13,7 +13,7 @@ Jednoduchý antivirový program pro Windows s grafickým rozhraním v češtině
 
 | Štít | Popis |
 |---|---|
-| **Souborový štít** | Sleduje složky Stažené soubory, Plocha a Po spuštění; nové soubory hned zkontroluje a škodlivé přesune do karantény. |
+| **Souborový štít** | Sleduje složky Stažené soubory, Plocha, Po spuštění a otevřené přílohy e-mailů (Outlook, Pošta); nové soubory hned zkontroluje a škodlivé přesune do karantény. Programy stažené z internetu (značka „Mark of the Web“) kontroluje přísněji: vždy i Defenderem, ověří podpis a případně VirusTotal. |
 | **Ochrana proti ransomwaru** | Hlídá Dokumenty, Obrázky, Plochu, Videa a Hudbu. Pozná hromadné šifrování a přejmenovávání souborů, „výkupné“ poznámky a manipulaci se skrytými návnadovými soubory. Podezřelý program okamžitě **pozastaví** a nabídne ukončení a karanténu. |
 | **Síťový štít** | Hlídá síťová spojení všech programů. Upozorní na komunikaci se známými řídicími servery malwaru (Feodo Tracker, ThreatFox) a na navštívené nebezpečné domény (URLhaus). Nabídne program ukončit nebo adresu zablokovat ve Windows Firewallu. |
 | **USB štít** | Po připojení flash disku nebo paměťové karty ho automaticky zkontroluje, včetně škodlivých souborů `autorun.inf`. |
@@ -24,10 +24,10 @@ Jednoduchý antivirový program pro Windows s grafickým rozhraním v češtině
 
 | Metoda | Popis |
 |---|---|
-| **Signatury** | Otisky SHA-256 známého malwaru z [MalwareBazaar](https://bazaar.abuse.ch). Automatická aktualizace každých 12 hodin. |
+| **Signatury** | Otisky SHA-256 známého malwaru z [MalwareBazaar](https://bazaar.abuse.ch) a [ThreatFox](https://threatfox.abuse.ch). Automatická aktualizace každých 12 hodin; databáze s každou aktualizací roste. |
 | **YARA pravidla** | Vzory typické pro malware, včetně přes 5 000 komunitních pravidel [YARA Forge](https://github.com/YARAHQ/yara-forge) (balíček „core“ s nízkou chybovostí, týdenní aktualizace). Vlastní pravidla stačí vložit do `%LOCALAPPDATA%\Antivir\rules`. |
 | **VirusTotal** | S vaším bezplatným API klíčem ověří podezřelé soubory a procesy proti ~70 antivirům. Posílá se jen otisk SHA-256, nikdy soubor. Pokud soubor hlásí 5 a více antivirů, přesune se do karantény. |
-| **Méně planých poplachů** | Podezření z heuristiky nebo YARA u souborů platně podepsaných Microsoftem se nehlásí. |
+| **Méně planých poplachů** | Podezření z heuristiky nebo YARA u souborů platně podepsaných Microsoftem se nehlásí. Aplikace z Microsoft Store se ověřují podle podpisu balíčku. |
 | **Rychlé opakované skeny** | Nezměněné soubory se při dalším skenu nečtou – jejich otisk se jen porovná s aktuální databází. |
 | **Heuristika** | Dvojité přípony (`faktura.pdf.exe`), skryté přípony (RTLO), podezřelé skripty PowerShell/VBS/BAT. |
 | **Microsoft Defender** | Programy nalezené souborovým štítem ověří i Defenderem (druhý názor). |
@@ -66,13 +66,16 @@ za zbytečné až rizikové.
 | **Izolované spuštění** | Nedůvěryhodný program spustí ve Windows Sandbox – jednorázovém odděleném Windows bez přístupu k vašim souborům a bez internetu; po zavření se vše smaže (Windows Pro/Enterprise/Education). |
 | **Týdenní zpráva** | Jednou týdně přehled v prohlížeči: zachycené hrozby, upozornění, čištění, stav ochrany a doporučení. |
 | **Skenovat Antivirem** | Položka v nabídce pravého tlačítka myši u souborů, složek a disků (ve Windows 11 pod „Zobrazit další možnosti“). |
-| **Kontrola zabezpečení** | Antivirus, firewall, aktualizace Windows a Defenderu, ochrana před falšováním, blokování nežádoucích aplikací, řízený přístup ke složkám, UAC, vzdálená plocha, SMBv1, zabezpečení Wi-Fi – s tlačítkem **Opravit**. |
+| **Kontrola zabezpečení** | Antivirus, firewall, aktualizace Windows a Defenderu, ochrana před falšováním, blokování nežádoucích aplikací, řízený přístup ke složkám, UAC, vzdálená plocha, SMBv1, zabezpečení Wi-Fi, Secure Boot, TPM, BitLocker, integrita paměti, blokování zranitelných ovladačů, Smart App Control a zálohování dokumentů – s tlačítkem **Opravit**. |
 | **Procesy a spouštění** | Seznam běžících procesů a programů spouštěných se systémem (registr, složka Po spuštění, naplánované úlohy) s kontrolou a digitálním podpisem. Programy lze ukončit, dát do karantény nebo vypnout jejich automatické spuštění. |
-| **Aktualizace aplikací** | Najde zastaralé programy a aktualizuje je přes Správce balíčků Windows (winget). |
+| **Aktualizace aplikací** | Najde zastaralé programy a aktualizuje je přes Správce balíčků Windows (winget); volitelně jednou týdně automaticky na pozadí. |
 | **Skartovač souborů** | Bezpečné smazání: přepsání náhodnými daty před smazáním. |
 | **Kontrola hesla** | Zjistí, jestli heslo uniklo (Have I Been Pwned). Heslo z počítače neodchází – posílá se jen 5 znaků jeho otisku. |
 | **Plánované skenování** | Denně nebo týdně v nastavený čas. |
 | **Režim nerušit** | Při hrách, filmech a prezentacích na celou obrazovku nezobrazuje běžná oznámení. |
+| **Oznámení Windows** | Nativní oznámení s tlačítky (Do karantény, Ukončit program, Nainstalovat…). |
+| **Tmavý vzhled** | Podle nastavení Windows, nebo ručně v Nastavení. |
+| **Diagnostika** | Protokol → Uložit diagnostiku: protokol, historie a nastavení bez hesel a klíčů v jednom ZIP souboru. |
 | **Karanténa** | Zakódované soubory, které nejdou spustit; lze je obnovit nebo smazat. |
 | **Historie událostí** | Všechny zásahy štítů, výsledky čištění a varování se ukládají a zůstávají i po restartu. |
 | **Automatické aktualizace programu** | Každých 12 hodin zkontroluje nové vydání na GitHubu, ověří instalátor kontrolním součtem SHA-256, tiše ho nainstaluje a Antivir znovu spustí. |
@@ -133,11 +136,11 @@ Antivir (i Defender) by ho měl okamžitě zachytit.
 - Ochrana proti ransomwaru reaguje na šifrování až ve chvíli, kdy začne – několik souborů může
   být zasaženo dřív, než se program pozastaví. Zálohujte důležitá data na disk, který není trvale
   připojený.
-- Štít chování zjišťuje nové procesy dotazováním každou sekundu, takže velmi krátké procesy
-  může minout (úplné sledování by vyžadovalo ovladač jádra). Proto je důležité mít zapnutá
+- Štít chování zjišťuje nové procesy porovnáním seznamu procesů dvakrát za sekundu, takže velmi
+  krátké procesy může minout (úplné sledování by vyžadovalo ovladač jádra nebo práva správce). Proto je důležité mít zapnutá
   pravidla ASR v Defenderu – ta blokují totéž přímo v jádře.
 - Ochrana kamery a mikrofonu vychází ze záznamů Windows o použití zařízení (stejné, jaké ukazuje
-  ikona v oznamovací oblasti), takže upozorní do 2 sekund po zapnutí – nezabrání prvnímu snímku.
+  ikona v oznamovací oblasti); na jejich změnu reaguje okamžitě, ale nezabrání prvnímu snímku.
   Aplikace, které obcházejí systémové rozhraní (ovladače), neuvidí.
 - Kontrola domácí sítě jen zkouší připojení na běžné porty; nehledá zranitelnosti firmwaru.
   Používejte ji jen ve vlastní síti.
@@ -198,6 +201,9 @@ antivir/
   ransomware.py   ochrana proti ransomwaru (návnady, detekce šifrování, pozastavení procesu)
   netshield.py    síťový štít (Feodo Tracker, ThreatFox, URLhaus)
   security_check.py kontrola zabezpečení Windows
+  motw.py         značka „Mark of the Web“ u stažených souborů
+  toast.py        nativní oznámení Windows s tlačítky (adresa antivir:)
+  diagnostics.py  diagnostický balíček bez hesel a klíčů
   processes.py    kontrola běžících procesů
   autoruns.py     programy po spuštění
   software_updater.py aktualizace aplikací (winget)

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import uuid
@@ -251,6 +252,72 @@ def get_signatures(paths: list[str]) -> dict[str, tuple[str, str]]:
             data = [data]
         for item in data or []:
             result[os.path.normcase(item.get("p", ""))] = (item.get("s", ""), item.get("n", "") or "")
+    # Aplikace z Microsoft Store (MSIX) mají podpis u celého balíčku, ne u každého souboru.
+    unsigned = [p for p in paths if result.get(os.path.normcase(p), ("",))[0] in ("NotSigned", "")]
+    if unsigned:
+        result.update(match_packages(unsigned, list_packages()))
+    return result
+
+
+# ------------------------------------------------- balíčky MSIX (Microsoft Store)
+TRUSTED_PACKAGE_KINDS = {"store": "Microsoft Store", "system": "Windows", "enterprise": "firemní balíček"}
+_packages_cache: tuple[float, list[dict]] = (0.0, [])
+
+
+def list_packages(max_age: float = 600.0) -> list[dict]:
+    """Nainstalované balíčky aplikací: [{l: složka, k: druh podpisu, p: vydavatel, n: název, s: stav}]."""
+    global _packages_cache
+    import time
+
+    if not IS_WINDOWS:
+        return []
+    if time.monotonic() - _packages_cache[0] < max_age and _packages_cache[1]:
+        return _packages_cache[1]
+    data = powershell_json(
+        "@(Get-AppxPackage -PackageTypeFilter Main,Framework,Optional -ErrorAction SilentlyContinue | "
+        "Where-Object { $_.InstallLocation } | ForEach-Object { [pscustomobject]@{l=$_.InstallLocation; "
+        "k=[string]$_.SignatureKind; p=[string]$_.Publisher; n=[string]$_.Name; s=[string]$_.Status} }) "
+        "| ConvertTo-Json -Compress",
+        timeout=120,
+    )
+    if isinstance(data, dict):
+        data = [data]
+    packages = [d for d in data or [] if isinstance(d, dict) and d.get("l")]
+    _packages_cache = (time.monotonic(), packages)
+    return packages
+
+
+def publisher_name(dn: str, package: str = "") -> str:
+    """„CN=Microsoft Corporation, O=…“ → „Microsoft Corporation“; náhodné CN (GUID) → název balíčku."""
+    parts = {}
+    for piece in re.split(r",\s*(?=[A-Za-z]+=)", dn or ""):
+        key, _, value = piece.partition("=")
+        parts.setdefault(key.strip().upper(), value.strip().strip('"'))
+    for key in ("O", "CN"):
+        value = parts.get(key, "")
+        if value and not re.fullmatch(r"[0-9A-Fa-f-]{20,}", value):
+            return value
+    return package.split(".")[-1] if package else ""
+
+
+def match_packages(paths: list[str], packages: list[dict]) -> dict[str, tuple[str, str]]:
+    """Soubory uvnitř důvěryhodně podepsaného balíčku → {cesta: ("Valid", „vydavatel (Microsoft Store)“)}."""
+    roots = []
+    for pkg in packages:
+        kind = TRUSTED_PACKAGE_KINDS.get(str(pkg.get("k", "")).lower())
+        status = str(pkg.get("s", "Ok")).lower()
+        if not kind or status not in ("ok", ""):
+            continue
+        root = os.path.normcase(str(pkg["l"]).rstrip("\\/")) + os.sep
+        roots.append((root, f"{publisher_name(str(pkg.get('p', '')), str(pkg.get('n', '')))} ({kind})".strip()))
+    roots.sort(key=lambda r: len(r[0]), reverse=True)
+    result = {}
+    for path in paths:
+        key = os.path.normcase(path)
+        for root, label in roots:
+            if key.startswith(root):
+                result[key] = ("Valid", label.lstrip())
+                break
     return result
 
 
@@ -323,3 +390,74 @@ def shield_image(size: int = 64, color: str = "#2e9d4f"):
     check = [(19, 32), (28, 42), (46, 21)]
     d.line([(x * s, y * s) for x, y in check], fill="#ffffff", width=max(2, int(6 * s)), joint="curve")
     return img
+
+
+# ---------------------------------------------------- oznámení o změnách registru
+class RegistryWatcher:
+    """Čeká na změnu klíčů v HKCU (RegNotifyChangeKeyValue) – místo neustálého dotazování.
+
+    Musí se vytvořit i používat ve stejném vlákně (Windows ruší sledování při ukončení vlákna)."""
+
+    KEY_NOTIFY = 0x0010
+    NOTIFY_FLAGS = 0x00000001 | 0x00000004  # REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET
+    HKCU = 0x80000001
+
+    def __init__(self, subkeys: list[str]):
+        if not IS_WINDOWS:
+            raise OSError("jen Windows")
+        import ctypes
+        from ctypes import wintypes
+
+        self._ct = ctypes
+        adv, k32 = ctypes.windll.advapi32, ctypes.windll.kernel32
+        adv.RegOpenKeyExW.argtypes = [wintypes.HKEY, wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                                      ctypes.POINTER(wintypes.HKEY)]
+        adv.RegNotifyChangeKeyValue.argtypes = [wintypes.HKEY, wintypes.BOOL, wintypes.DWORD, wintypes.HANDLE,
+                                                wintypes.BOOL]
+        adv.RegCloseKey.argtypes = [wintypes.HKEY]
+        k32.CreateEventW.restype = wintypes.HANDLE
+        k32.CreateEventW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR]
+        k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        k32.ResetEvent.argtypes = [wintypes.HANDLE]
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
+        self._adv, self._k32 = adv, k32
+        self._keys = []
+        for sub in subkeys:
+            hkey = wintypes.HKEY()
+            if adv.RegOpenKeyExW(wintypes.HKEY(self.HKCU), sub, 0, self.KEY_NOTIFY, ctypes.byref(hkey)) == 0:
+                self._keys.append(hkey)
+        if not self._keys:
+            raise OSError("žádný klíč nelze sledovat")
+        self._event = k32.CreateEventW(None, True, False, None)
+        if not self._event:
+            self.close()
+            raise OSError("nelze vytvořit událost")
+        self._arm()
+
+    def _arm(self) -> None:
+        self._k32.ResetEvent(self._event)
+        for hkey in self._keys:
+            if self._adv.RegNotifyChangeKeyValue(hkey, True, self.NOTIFY_FLAGS, self._event, True) != 0:
+                raise OSError("RegNotifyChangeKeyValue selhalo")
+
+    def wait(self, timeout: float) -> bool:
+        """True = některý klíč se změnil (sledování se znovu nastaví), False = vypršel čas."""
+        rc = self._k32.WaitForSingleObject(self._event, max(0, int(timeout * 1000)))
+        if rc == 0:
+            self._arm()
+            return True
+        if rc == 0x102:  # WAIT_TIMEOUT
+            return False
+        raise OSError(f"WaitForSingleObject: {rc}")
+
+    def close(self) -> None:
+        for hkey in self._keys:
+            try:
+                self._adv.RegCloseKey(hkey)
+            except Exception:
+                pass
+        self._keys = []
+        event = getattr(self, "_event", None)
+        if event:
+            self._k32.CloseHandle(event)
+            self._event = None

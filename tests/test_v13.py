@@ -411,7 +411,7 @@ def test_cli_scan_flag(monkeypatch):
 
     called = {}
 
-    def fake_run_gui(minimized=False, scan_paths=None):
+    def fake_run_gui(minimized=False, scan_paths=None, uri=None):
         called.update(minimized=minimized, scan_paths=scan_paths)
         return 0
 

@@ -12,7 +12,7 @@ from tkinter import filedialog, messagebox, ttk
 from .. import APP_NAME, autoruns, cleaner, processes, security_check, software_updater, winutil
 from ..config import full_scan_targets, quick_scan_targets
 from ..scanner import VERDICT_LABELS, ScanResult, ScanSummary
-from .common import CARD, FONT, GRAY, GREEN, RED, Page, make_tree, px
+from .common import BORDER, CARD, FONT, GRAY, GREEN, RED, Page, make_tree, px
 
 log = logging.getLogger(__name__)
 
@@ -35,7 +35,7 @@ class OverviewPage(Page):
         self._smart_cancel = threading.Event()
 
         # Stavová karta
-        card = tk.Frame(self, bg=CARD, highlightthickness=1, highlightbackground="#e3e7ee")
+        card = tk.Frame(self, bg=CARD, highlightthickness=1, highlightbackground=BORDER)
         card.pack(fill="x")
         self.status_canvas = tk.Canvas(card, width=px(86), height=px(86), bg=CARD, highlightthickness=0)
         self.status_canvas.pack(side="left", padx=20, pady=16)
@@ -75,7 +75,7 @@ class OverviewPage(Page):
         self.shield_vars: dict[str, tk.BooleanVar] = {}
         self.shield_state: dict[str, tk.Label] = {}
         for i, (key, title, desc) in enumerate(SHIELDS):
-            c = tk.Frame(grid, bg=CARD, highlightthickness=1, highlightbackground="#e3e7ee")
+            c = tk.Frame(grid, bg=CARD, highlightthickness=1, highlightbackground=BORDER)
             c.grid(row=i // 3, column=i % 3, sticky="nsew", padx=(0, 10), pady=(0, 10))
             grid.columnconfigure(i % 3, weight=1, uniform="shield")
             tk.Label(c, text=title, bg=CARD, font=(FONT, 11, "bold"), anchor="w").pack(fill="x", padx=14, pady=(10, 0))

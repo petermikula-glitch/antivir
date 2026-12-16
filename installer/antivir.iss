@@ -41,11 +41,14 @@ Name: "contextmenu"; Description: "Položka „Skenovat Antivirem“ v nabídce 
 Source: "..\dist\Antivir\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExe}"
+Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExe}"; AppUserModelID: "Antivir.Desktop"
 Name: "{group}\Odinstalovat {#MyAppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExe}"; Tasks: desktopicon
 
 [Registry]
+; Oznámení Windows s tlačítky (adresa antivir:… a jméno odesílatele) – zapisuje je i program sám
+Root: HKCU; Subkey: "Software\Classes\antivir"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Antivir.Desktop"; Flags: uninsdeletekey dontcreatekey
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#MyAppName}"; ValueData: """{app}\{#MyAppExe}"" --minimized"; Flags: uninsdeletevalue; Tasks: autostart
 
 Root: HKCU; Subkey: "Software\Classes\*\shell\AntivirScan"; ValueType: string; ValueName: ""; ValueData: "Skenovat Antivirem"; Flags: uninsdeletekey; Tasks: contextmenu

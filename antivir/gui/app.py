@@ -10,9 +10,10 @@ import threading
 import time
 import tkinter as tk
 from collections import deque
+from pathlib import Path
 from tkinter import messagebox, ttk
 
-from .. import APP_NAME, __version__, ipc, processes, report, selfupdate, winutil, yara_forge
+from .. import APP_NAME, __version__, ipc, processes, report, selfupdate, toast, winutil, yara_forge
 from ..behavior import BehaviorAlert
 from ..privacy import DEVICES, DEVICES_ACC, DeviceUse
 from ..virustotal import VirusTotal, VTError
@@ -72,6 +73,9 @@ class App:
                                 ev.action, ev.text, tag_of.get(ev.level, ev.level)))
         self.pending_update: selfupdate.ReleaseInfo | None = None
         self._app_updating = False
+        self._auto_upgrading = False
+        self.toast_actions = toast.ActionRegistry()
+        self._toasts_ready = IS_WINDOWS and toast.register()
         self.usb = UsbGuard(lambda drive: self.post(self._on_new_drive, drive))
 
         root.title(f"{APP_NAME} {__version__}")
@@ -326,27 +330,88 @@ class App:
         action = {"threat": "Varování", "warn": "Upozornění"}.get(level, "Informace")
         self.add_event(source, "", action, text, tag, count=False)
 
-    def notify(self, title: str, message: str, important: bool = False) -> None:
+    def notify(self, title: str, message: str, important: bool = False,
+               actions: list[tuple[str, object]] | None = None) -> None:
+        """Oznámení. `actions` = [(popisek, funkce nebo stránka)] – tlačítka v oznámení Windows."""
         if not important and self.settings.get("dnd_mode") and winutil.user_is_busy():
             log.info("(režim nerušit) %s: %s", title, message.replace("\n", " "))
             return
-        if self._tray is not None:
+
+        def bubble():
+            if self._tray is not None:
+                try:
+                    self._tray.notify(message[:250], title)
+                except Exception:
+                    pass
+
+        if IS_WINDOWS and self.settings.get("native_toasts") and self._toasts_ready:
+            buttons = []
+            for label, target in (actions or [("Otevřít Antivir", "overview")]):
+                if callable(target):
+                    buttons.append(self.toast_actions.add(label, target))
+                else:
+                    buttons.append((label, f"antivir:page/{target}"))
+            toast.show(title, message, buttons, important, fallback=lambda: self.post(bubble))
+            return
+        bubble()
+
+    def _alert(self, title: str, text: str, dialog_title: str, msg: str, buttons: list) -> None:
+        """Poplach: výrazné okno s akcemi + oznámení Windows se stejnými tlačítky."""
+        dlg = ActionDialog(self.root, dialog_title, msg, buttons)
+        actions = [(label, lambda cb=cb: dlg._click(cb)) for label, cb in buttons if cb][:2]
+        self.notify(title, text, important=True, actions=actions or None)
+
+    def handle_uri(self, uri: str) -> None:
+        """Kliknutí na oznámení nebo jeho tlačítko (adresa antivir:…)."""
+        parsed = toast.parse_uri(uri)
+        if parsed is None:
+            log.info("Neznámá adresa z oznámení ignorována: %s", uri[:80])
+            return
+        kind, arg = parsed
+        if kind == "act":
+            fn = self.toast_actions.pop(arg)
+            if fn is None:
+                self.show_window()  # akce už proběhla nebo patřila předchozímu spuštění
+                return
             try:
-                self._tray.notify(message[:250], title)
+                fn()
             except Exception:
-                pass
+                log.exception("Akce z oznámení selhala")
+            return
+        self.show_window()
+        if kind == "page" and arg in self.pages:
+            self.show_page(arg)
+        elif kind == "scan":
+            self.show_page("scan")
+            self.pages["scan"].start_scan(quick_scan_targets(), "Rychlý sken")
+        elif kind == "update":
+            self.show_page("update")
+            self.update_all()
 
     def _on_realtime_event(self, ev: RealtimeEvent) -> None:
         r = ev.result
+        if ev.action == "downloaded":
+            self._on_download(ev)
+            return
         action = {"quarantined": "Karanténa", "detected": "Nahlášeno",
                   "quarantine_failed": "Karanténa selhala"}[ev.action]
         self.add_event("Souborový štít", r.path, action, r.description, r.verdict)
         if ev.action == "quarantined":
-            self.notify("Hrozba zablokována", f"{r.path}\nbyl přesunut do karantény.")
+            self.notify("Hrozba zablokována", f"{r.path}\nbyl přesunut do karantény.",
+                        actions=[("Zobrazit karanténu", "quarantine")])
             self.pages["quarantine"].refresh()
         else:
+            def to_quarantine():
+                try:
+                    self.engine.quarantine.add(r.path, r.description, r.sha256)
+                    self.add_event("Souborový štít", r.path, "Karanténa", r.description, r.verdict, count=False)
+                    self.pages["quarantine"].refresh()
+                except OSError as exc:
+                    messagebox.showerror(APP_NAME, f"Soubor nelze přesunout do karantény: {exc}")
+
             self.notify("Podezřelý soubor" if r.verdict == "suspicious" else "Nalezena hrozba",
-                        f"{r.path}\n{r.description}", important=r.verdict == "malware")
+                        f"{r.path}\n{r.description}", important=r.verdict == "malware",
+                        actions=[("Do karantény", to_quarantine), ("Otevřít Antivir", "protection")])
             if r.verdict == "suspicious" and r.sha256 and self.settings.get("vt_auto") and self.vt.configured:
                 self._vt_second_opinion(r)
             if self._tray is None and r.verdict == "malware":
@@ -393,8 +458,7 @@ class App:
                    "Program, který soubory mění, se nepodařilo určit. Pokud jste sami nespouštěli hromadné "
                    "přejmenování nebo šifrování, ihned odpojte zálohovací disky a spusťte úplný sken.")
             buttons = [("Spustit úplný sken", lambda: self.pages["scan"].full_scan()), ("Zavřít", None)]
-        self.notify("POZOR: možný ransomware!", alert.reason, important=True)
-        ActionDialog(self.root, "Možný útok ransomwaru!", msg, buttons)
+        self._alert("POZOR: možný ransomware!", alert.reason, "Možný útok ransomwaru!", msg, buttons)
 
     def _on_net_alert(self, alert: NetAlert) -> None:
         if alert.kind == "domain":
@@ -422,8 +486,8 @@ class App:
                                             lambda ok: log.info("Blokace %s: %s", alert.indicator,
                                                                 "OK" if ok else "zrušeno/selhalo"))))
         buttons.append(("Ignorovat", None))
-        self.notify("Nebezpečné síťové spojení!", f"{who} → {alert.indicator}", important=True)
-        ActionDialog(self.root, "Spojení se serverem malwaru!", msg, buttons)
+        self._alert("Nebezpečné síťové spojení!", f"{who} → {alert.indicator}", "Spojení se serverem malwaru!",
+                    msg, buttons)
 
     # ------------------------------------------------------------ VirusTotal
     @property
@@ -433,7 +497,48 @@ class App:
             self._vt = VirusTotal(key, self.settings)
         return self._vt
 
-    def _vt_second_opinion(self, r) -> None:
+    def _on_download(self, ev: RealtimeEvent) -> None:
+        """Program stažený z internetu prošel kontrolou bez nálezu – ověřit podpis a VirusTotal."""
+        r, origin = ev.result, ev.origin
+        source = origin.source if origin else "internet"
+        name = os.path.basename(r.path)
+        use_vt = bool(r.sha256) and self.settings.get("vt_auto") and self.vt.configured
+
+        def work():
+            sig = winutil.signature_label(winutil.get_signatures([r.path]).get(os.path.normcase(r.path)))
+            vt = None
+            if use_vt:
+                try:
+                    vt = self.vt.lookup(r.sha256)
+                except VTError as exc:
+                    log.info("VirusTotal (%s): %s", name, exc)
+            return sig, vt
+
+        def done(res):
+            sig, vt = res
+            parts = [f"staženo z {source}"]
+            if sig:
+                parts.append(sig)
+            if vt is not None:
+                parts.append(vt.summary)
+            text = "; ".join(parts)
+            if vt is not None and vt.verdict == "malware":
+                self._vt_second_opinion(r, vt)
+                return
+            if vt is not None and vt.verdict == "suspicious":
+                self.add_event("Souborový štít", r.path, "Nahlášeno", text, "suspicious")
+                self.notify("Podezřelý stažený soubor", f"{name}\n{vt.summary}")
+                return
+            level = "info"
+            if sig == "nepodepsáno" and (vt is None or not vt.known):
+                # Nepodepsaný program, který nikdo nezná: nejvyšší riziko mezi „čistými“ soubory.
+                text += "; neznámý nepodepsaný program – spouštějte jen pokud zdroji důvěřujete"
+                level = "warn"
+            self.add_history(level, "Stažený soubor", f"{r.path}: {text}")
+
+        self.run_bg(work, done, lambda exc: log.debug("Kontrola staženého souboru: %s", exc))
+
+    def _vt_second_opinion(self, r, known=None) -> None:
         def done(res):
             self.add_history("info" if res.verdict != "malware" else "threat", "VirusTotal",
                              f"{r.path}: {res.summary}")
@@ -446,6 +551,9 @@ class App:
                 except OSError as exc:
                     log.error("Karanténa %s selhala: %s", r.path, exc)
 
+        if known is not None:
+            done(known)
+            return
         self.run_bg(lambda: self.vt.lookup(r.sha256), done,
                     lambda exc: log.info("VirusTotal: %s", exc))
 
@@ -501,8 +609,8 @@ class App:
 
         buttons = [("Ukončit program", kill_it), ("Povolit (důvěřuji)", trust), ("Nechat běžet", let_run)]
         if alert.severity == "high" or alert.suspended:
-            self.notify("Nebezpečné chování programu!", alert.title, important=True)
-            ActionDialog(self.root, "Podezřelé chování programu", msg, buttons)
+            self._alert("Nebezpečné chování programu!", f"{alert.name}: {alert.title}", "Podezřelé chování programu",
+                        msg, buttons)
         else:
             self.notify("Podezřelé chování programu", f"{alert.name}: {alert.title}")
 
@@ -553,8 +661,7 @@ class App:
         if not use.packaged and use.path:
             buttons.insert(1, ("Ověřit soubor", lambda: self.pages["scan"].start_scan(
                 [use.path], f"Kontrola: {use.name}", show=True, use_cache=False)))
-        self.notify(f"Použití: {what}", f"{use.name} používá {what_acc}", important=True)
-        ActionDialog(self.root, f"Aplikace používá {what_acc}", msg, buttons)
+        self._alert(f"Použití: {what}", f"{use.name} používá {what_acc}", f"Aplikace používá {what_acc}", msg, buttons)
 
     # ---------------------------------------------------- izolované spuštění
     def run_in_sandbox(self, path: str) -> None:
@@ -621,6 +728,39 @@ class App:
             pass
         return status
 
+    def save_diagnostics(self) -> None:
+        """Uloží diagnostický balíček (protokol + nastavení bez klíčů) na zvolené místo."""
+        from tkinter import filedialog
+
+        from .. import diagnostics
+
+        dest = filedialog.asksaveasfilename(
+            parent=self.root, title="Uložit diagnostiku", defaultextension=".zip",
+            initialfile=f"Antivir-diagnostika-{time.strftime('%Y%m%d-%H%M')}.zip",
+            filetypes=[("Archiv ZIP", "*.zip")])
+        if not dest:
+            return
+        bl = self.engine.blocklist
+        color, title, sub = self.status()
+        extra = {
+            "Stav ochrany": f"{title} – {sub}",
+            "Štíty": ", ".join(f"{k}={'zap' if self.shield_running(k) else 'vyp'}" for k in SHIELD_KEYS),
+            "Signatur v databázi": self.engine.sigdb.count(),
+            "Poslední aktualizace": self.engine.sigdb.get_meta("last_update") or "nikdy",
+            "Síťový štít": f"{len(bl.ips)} IP, {len(bl.domains)} domén (aktualizováno {bl.updated or 'nikdy'})",
+            "YARA": (f"{len(self.engine.yara.rule_files)} souborů pravidel" if self.engine.yara.available
+                     else f"nedostupné ({self.engine.yara.error})"),
+        }
+        secrets = [winutil.unprotect_secret(self.settings.get(k) or "") for k in ("vt_api_key", "github_token")]
+
+        def done(path):
+            if messagebox.askyesno(APP_NAME, f"Diagnostika uložena:\n{path}\n\nNeobsahuje hesla ani klíče. "
+                                   "Otevřít složku?"):
+                winutil.open_location(str(path))
+
+        self.run_bg(lambda: diagnostics.create(Path(dest), self.settings.snapshot(), extra, secrets), done,
+                    lambda exc: messagebox.showerror(APP_NAME, f"Diagnostiku nelze uložit: {exc}"))
+
     def make_report(self, open_it: bool = True, notify: bool = False) -> None:
         def work():
             stats = report.collect(self.history)
@@ -654,6 +794,8 @@ class App:
                 paths += req["paths"]
             elif req["action"] == "show":
                 self.show_window()
+            elif req["action"] == "uri":
+                self.handle_uri(req.get("uri", ""))
         if paths:
             self.scan_from_shell(paths)
         self.root.after(1000, self._ipc_tick)
@@ -695,7 +837,51 @@ class App:
             elif report.due(s.get("last_report")) and not winutil.user_is_busy():
                 s.set("last_report", time.time())
                 self.make_report(open_it=False, notify=True)
+        last_a = s.get("last_auto_app_update")
+        if s.get("auto_app_updates") and IS_WINDOWS and not self._auto_upgrading:
+            if not last_a:
+                s.set("last_auto_app_update", time.time() - 6 * 86400)  # první běh zhruba za den
+            elif time.time() - float(last_a) > 7 * 86400 and not winutil.user_is_busy() \
+                    and not self.pages["scan"].is_scanning:
+                s.set("last_auto_app_update", time.time())
+                self.auto_upgrade_apps()
         self.root.after(60000, self._scheduler_tick)
+
+    def auto_upgrade_apps(self) -> None:
+        """Týdenní tichá aktualizace aplikací přes winget (zapíná se v Nástrojích)."""
+        from .. import software_updater as su
+
+        self._auto_upgrading = True
+
+        def work():
+            items = su.auto_candidates(su.list_updates(), self.settings.get("auto_app_exclude"))
+            if not items:
+                return []
+            self.post(self.notify, "Aktualizace aplikací",
+                      f"Aktualizuji {len(items)} aplikací na pozadí. Windows se může zeptat na oprávnění.")
+            return su.upgrade_quiet(items)
+
+        def done(results):
+            self._auto_upgrading = False
+            if not results:
+                log.info("Automatická aktualizace aplikací: vše je aktuální")
+                return
+            ok = [r[0].name for r in results if r[1]]
+            bad = [f"{r[0].name} ({r[2]})" for r in results if not r[1]]
+            text = f"Aktualizováno {len(ok)} z {len(results)} aplikací"
+            if bad:
+                text += ". Nepovedlo se: " + ", ".join(bad)
+            self.add_history("warn" if bad else "info", "Aktualizace aplikací", text)
+            self.notify("Aktualizace aplikací dokončena", text[:240])
+            page = self.pages["tools"]
+            if hasattr(page, "find_updates") and ok:
+                page.find_updates()
+
+        def error(exc):
+            self._auto_upgrading = False
+            log.warning("Automatická aktualizace aplikací selhala: %s", exc)
+
+        self.run_bg(work, done, error)
 
     def _maybe_auto_update(self) -> None:
         if self._closing:
@@ -733,8 +919,11 @@ class App:
             except Exception as exc:
                 errors.append(f"signatury: {short_error(exc)}")
             try:
-                n = update_network_lists(self.engine.blocklist, auth_key=key, progress=progress)
+                n = update_network_lists(self.engine.blocklist, auth_key=key, progress=progress,
+                                         sigdb=self.engine.sigdb)
                 messages.append(f"{n} nebezpečných adres pro síťový štít")
+                if self.engine.blocklist.hashes_added:
+                    messages.append(f"{self.engine.blocklist.hashes_added} otisků malwaru z ThreatFoxu")
                 errors += [f"{k}: {m}" for k, m in self.engine.blocklist.errors]
             except Exception as exc:
                 errors.append(f"síťové seznamy: {short_error(exc)}")
@@ -806,7 +995,9 @@ class App:
                 self.install_app_update(confirm=False)
             elif not manual:
                 self.notify("Nová verze Antiviru", f"Je k dispozici verze {info.version_text}. "
-                            "Nainstalujete ji v sekci Aktualizace.")
+                            "Nainstalujete ji v sekci Aktualizace.",
+                            actions=[("Nainstalovat", lambda: self.install_app_update(confirm=False)),
+                                     ("Podrobnosti", "update")])
 
         def error(exc):
             self._app_updating = False
@@ -918,11 +1109,13 @@ class App:
         self.root.destroy()
 
 
-def run_gui(minimized: bool = False, scan_paths: list[str] | None = None) -> int:
+def run_gui(minimized: bool = False, scan_paths: list[str] | None = None, uri: str | None = None) -> int:
     setup_logging()
     if not winutil.acquire_single_instance():
         # Antivir už běží – předáme mu požadavek a skončíme.
-        if scan_paths:
+        if uri:
+            ipc.send("uri", uri=uri)
+        elif scan_paths:
             ipc.send("scan", scan_paths)
         elif not minimized:
             ipc.send("show")
@@ -936,7 +1129,10 @@ def run_gui(minimized: bool = False, scan_paths: list[str] | None = None) -> int
             pass
     root = tk.Tk()
     engine = Engine()
-    App(root, engine, minimized=minimized and not scan_paths, scan_paths=scan_paths)
+    app = App(root, engine, minimized=minimized and not scan_paths, scan_paths=scan_paths)
+    if uri:
+        # Akce z oznámení, které patřilo už ukončené instanci – stačí otevřít okno.
+        root.after(500, lambda: app.handle_uri(uri))
     log.info("%s %s spuštěn", APP_NAME, __version__)
     root.mainloop()
     return 0

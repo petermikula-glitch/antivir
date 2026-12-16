@@ -8,7 +8,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from .. import APP_NAME, defender_ctl as dc
 from ..config import IS_WINDOWS
-from .common import CARD, FONT, GRAY, GREEN, ORANGE, RED, Page, make_tree
+from .common import BORDER, CARD, FONT, GRAY, GREEN, ORANGE, RED, Page, make_tree
 
 log = logging.getLogger(__name__)
 
@@ -30,7 +30,7 @@ class DefenderPage(Page):
         # -------------------------------------------------------------- stav
         tab = ttk.Frame(nb, padding=12)
         nb.add(tab, text="Stav a zpřísnění")
-        card = tk.Frame(tab, bg=CARD, highlightthickness=1, highlightbackground="#dde2ea")
+        card = tk.Frame(tab, bg=CARD, highlightthickness=1, highlightbackground=BORDER)
         card.pack(fill="x")
         self.headline = tk.Label(card, text="Zjišťuji stav Defenderu…", bg=CARD, font=(FONT, 13, "bold"),
                                  anchor="w")

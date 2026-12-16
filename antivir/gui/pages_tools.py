@@ -15,6 +15,7 @@ log = logging.getLogger(__name__)
 
 DAYS = ["Pondělí", "Úterý", "Středa", "Čtvrtek", "Pátek", "Sobota", "Neděle"]
 MODES = [("off", "Vypnuto"), ("daily", "Denně"), ("weekly", "Týdně")]
+THEMES = [("system", "Podle Windows"), ("light", "Světlý"), ("dark", "Tmavý")]
 
 
 class ToolsPage(Page):
@@ -45,6 +46,13 @@ class ToolsPage(Page):
         acts.pack(fill="x")
         ttk.Button(acts, text="Aktualizovat vybrané", command=lambda: self._upgrade(False)).pack(side="left")
         ttk.Button(acts, text="Aktualizovat vše", command=lambda: self._upgrade(True)).pack(side="left", padx=6)
+        ttk.Button(acts, text="Vynechat / zahrnout v automatice", command=self._toggle_exclude).pack(side="left")
+        self.auto_var = tk.BooleanVar(value=bool(app.settings.get("auto_app_updates")))
+        ttk.Checkbutton(tab, variable=self.auto_var, command=self._toggle_auto, text=(
+            "Jednou týdně aktualizovat aplikace automaticky na pozadí (tiše, bez oken)")).pack(anchor="w", pady=(8, 0))
+        ttk.Label(tab, style="Sub.TLabel", wraplength=800, text=(
+            "Aplikace s neznámou verzí a ty, které vynecháte, se automaticky neaktualizují. Instalátory, které "
+            "potřebují práva správce, si o ně Windows řekne.")).pack(anchor="w")
 
         # ---------------------------------------------------------- skartovač
         tab = ttk.Frame(nb, padding=12)
@@ -160,8 +168,10 @@ class ToolsPage(Page):
     def set_updates(self, updates: list[software_updater.AppUpdate]) -> None:
         self.updates = updates
         self.upd_tree.delete(*self.upd_tree.get_children())
+        excluded = {e.lower() for e in self.app.settings.get("auto_app_exclude")}
         for i, u in enumerate(updates):
-            self.upd_tree.insert("", "end", iid=str(i), values=(u.name, u.version, u.available, u.id))
+            name = u.name + ("  (bez automatiky)" if u.id.lower() in excluded else "")
+            self.upd_tree.insert("", "end", iid=str(i), values=(name, u.version, u.available, u.id))
         self.upd_status.configure(text=f"K aktualizaci: {len(updates)} aplikací" if updates else
                                   "Všechny aplikace jsou aktuální.", foreground=ORANGE if updates else GREEN)
 
@@ -181,6 +191,26 @@ class ToolsPage(Page):
         software_updater.upgrade(ids)
         self.upd_status.configure(text="Aktualizace běží v samostatném okně. Po dokončení klikněte na "
                                        "„Vyhledat aktualizace“.", foreground=GRAY)
+
+    def _toggle_auto(self) -> None:
+        self.app.settings.set("auto_app_updates", bool(self.auto_var.get()))
+        if self.auto_var.get():
+            self.app.settings.set("last_auto_app_update", None)  # první běh zhruba za den
+
+    def _toggle_exclude(self) -> None:
+        sel = [self.updates[int(i)] for i in self.upd_tree.selection()] if self.updates else []
+        if not sel:
+            messagebox.showinfo(APP_NAME, "Vyberte aplikace v seznamu.")
+            return
+        excluded = self.app.settings.get("auto_app_exclude")
+        low = [e.lower() for e in excluded]
+        for u in sel:
+            if u.id.lower() in low:
+                excluded = [e for e in excluded if e.lower() != u.id.lower()]
+            else:
+                excluded.append(u.id)
+        self.app.settings.set("auto_app_exclude", excluded)
+        self.set_updates(self.updates)
 
     # ----------------------------------------------------------- skartovač
     def _shred(self, folder: bool) -> None:
@@ -402,6 +432,9 @@ class SettingsPage(Page):
               self._toggle_forge)
         check(left, "trust_microsoft_signed", "Nehlásit podezření u souborů platně podepsaných Microsoftem")
         check(left, "scan_cache", "Rychlé opakované skeny (nezměněné soubory ověřit jen podle otisku)")
+        check(left, "motw_check", "Přísněji kontrolovat programy stažené z internetu (Defender, podpis, VirusTotal)")
+        check(left, "watch_email_attachments", "Hlídat otevřené přílohy e-mailů (Outlook, Pošta)",
+              lambda _on: app.restart_shield("realtime"))
         row = ttk.Frame(left)
         row.pack(anchor="w", pady=6)
         ttk.Label(row, text="Max. velikost kontrolovaného souboru (MB):").pack(side="left")
@@ -447,6 +480,16 @@ class SettingsPage(Page):
 
         ttk.Label(right, text="Ostatní", font=(FONT, 11, "bold")).pack(anchor="w", pady=(16, 4))
         check(right, "weekly_report", "Každý týden vytvořit zprávu o zabezpečení (Nástroje → Týdenní zpráva)")
+        if winutil.IS_WINDOWS:
+            check(right, "native_toasts", "Oznámení Windows s tlačítky (jinak jednoduché bubliny u ikony)")
+        row = ttk.Frame(right)
+        row.pack(anchor="w", pady=2)
+        ttk.Label(row, text="Vzhled:").pack(side="left")
+        self.theme = ttk.Combobox(row, state="readonly", width=22, values=[t[1] for t in THEMES])
+        self.theme.current([t[0] for t in THEMES].index(s.get("theme") if s.get("theme") in
+                                                         [t[0] for t in THEMES] else "system"))
+        self.theme.pack(side="left", padx=6)
+        self.theme.bind("<<ComboboxSelected>>", self._theme_changed)
         check(right, "dnd_mode", "Režim nerušit (hry, filmy, prezentace)")
         ttk.Label(right, text="Při aplikaci na celou obrazovku se běžná oznámení nezobrazí. "
                   "Vážné hrozby se ukážou vždy.", style="Sub.TLabel", wraplength=760).pack(anchor="w")
@@ -479,6 +522,10 @@ class SettingsPage(Page):
         s.set("last_scheduled_scan", _t.time())  # nový plán platí od teď
         self.app.pages["overview"].refresh()
         messagebox.showinfo(APP_NAME, "Plán skenování uložen.")
+
+    def _theme_changed(self, _e=None) -> None:
+        self.app.settings.set("theme", THEMES[self.theme.current()][0])
+        messagebox.showinfo(APP_NAME, "Vzhled se změní po novém spuštění Antiviru.")
 
     def _toggle_ctx(self) -> None:
         try:
@@ -517,6 +564,12 @@ class LogPage(Page):
 
     def __init__(self, parent, app):
         super().__init__(parent, app)
+        bar = ttk.Frame(self)
+        bar.pack(fill="x", pady=(8, 0))
+        ttk.Button(bar, text="Uložit diagnostiku…", command=app.save_diagnostics).pack(side="left")
+        ttk.Label(bar, style="Sub.TLabel", wraplength=560, justify="left", text=(
+            "Uloží protokol, historii událostí a nastavení (bez hesel a klíčů) do jednoho souboru ZIP, "
+            "který můžete poslat při řešení potíží.")).pack(side="left", padx=10)
         frame = ttk.Frame(self)
         frame.pack(fill="both", expand=True, pady=(8, 0))
         self.text = tk.Text(frame, state="disabled", wrap="none", font=("Consolas", 9), relief="solid",
