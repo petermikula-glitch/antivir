@@ -409,6 +409,9 @@ class OverviewPage(Page):
                 self.app.show_page(target)
 
 
+COUNT_LIMIT = 90  # nejdéle tolik sekund se před skenem počítají soubory (pak sken běží bez procent)
+
+
 def format_duration(seconds: float) -> str:
     seconds = int(round(seconds))
     if seconds < 60:
@@ -485,6 +488,7 @@ class ScanPage(Page):
         self._label = ""
         self._spin = 0
         self._last_text = 0.0
+        self._seen = [0]
         self._found = 0          # nálezy právě běžícího (nebo posledního) skenu
 
         tiles = tk.Frame(self, bg=BG)
@@ -564,22 +568,22 @@ class ScanPage(Page):
         if token != self._token:
             return
         self._total = count
+        self._started = time.monotonic()  # rychlost a odhad času počítat až od začátku kontroly
         self._update_progress()
 
     def _update_progress(self, path: str = "") -> None:
         from ..scanner import format_remaining, scan_progress, short_path
 
         n = self._done_files
-        p = scan_progress(n, self._total, time.monotonic() - self._started)
-        count = f"{n:,}".replace(",", " ")
-        if p.percent is None:
-            line = f"Zkontrolováno {count} souborů"
-        else:
-            total = f"{max(self._total or 0, n):,}".replace(",", " ")
-            line = f"Zkontrolováno {count} z {total} souborů"
+        elapsed = time.monotonic() - self._started
+        # Procenta a odhad času podle prošlých souborů (i těch, které se jako bezpečné typy nekontrolují).
+        p = scan_progress(self._seen[0], self._total, elapsed)
+        line = f"Zkontrolováno {n:,} souborů".replace(",", " ")
+        if p.percent is not None:
+            line += f" (prošlo {min(self._seen[0], self._total or 0):,} z {self._total:,})".replace(",", " ")
             self._draw_ring(p.percent)
-        if p.rate >= 1:
-            line += f"   •   {p.rate:.0f} souborů/s"
+        if elapsed > 0 and n / elapsed >= 1:
+            line += f"   •   {n / elapsed:.0f} souborů/s"
         eta = format_remaining(p.remaining)
         if eta:
             line += f"   •   {eta}"
@@ -691,6 +695,7 @@ class ScanPage(Page):
         token = self._token
         self._total = None
         self._done_files = 0
+        self._seen = [0]         # prošlé soubory (počítá je sken ve svém vlákně)
         self._found = 0
         self._started = time.monotonic()
         self._label = label
@@ -703,24 +708,27 @@ class ScanPage(Page):
         app = self.app
         scanner = app.engine.scanner
 
+        seen = self._seen
+
         def count():
-            """Souběžně spočítá soubory, aby šlo ukázat procenta a odhad času."""
-            n = 0
+            """Nejdřív spočítá soubory (jen názvy, bez čtení), aby šlo ukázat procenta a odhad času.
+            Počítá se před skenem, ne souběžně: souběžné vlákno by sken kvůli zámku GIL zpomalilo
+            o čtvrtinu. Projití názvů navíc načte složky do mezipaměti, takže sken je pak rychlejší."""
+            deadline = time.monotonic() + COUNT_LIMIT
             try:
-                for _ in scanner.iter_files(targets):
-                    if self._cancel.is_set() or token != self._token:
-                        return
-                    n += 1
+                n = scanner.count_files(targets, lambda: self._cancel.is_set() or time.monotonic() > deadline)
             except Exception as exc:
                 log.debug("Počítání souborů: %s", exc)
                 return
-            app.post(self._set_total, token, n)
+            if n is not None:
+                app.post(self._set_total, token, n)
 
         def run():
+            count()
             try:
                 summary = app.engine.scanner.scan_paths(
                     targets, lambda n, p: app.post(self._progress, n, p),
-                    lambda r: app.post(self.add_result, r), self._cancel, use_cache=use_cache)
+                    lambda r: app.post(self.add_result, r), self._cancel, use_cache=use_cache, seen=seen)
             except Exception as exc:
                 log.exception("Sken selhal")
                 summary = ScanSummary(cancelled=True)
@@ -729,7 +737,6 @@ class ScanPage(Page):
 
         self._thread = threading.Thread(target=run, daemon=True)
         self._thread.start()
-        threading.Thread(target=count, daemon=True, name="scan-count").start()
         self._animate(token)
 
     def _progress(self, n: int, path: str) -> None:

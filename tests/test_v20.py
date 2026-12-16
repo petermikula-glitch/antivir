@@ -4,6 +4,7 @@ souhrn „Zatímco jste byli pryč“ a rychlejší start (YARA na pozadí, str�
 from __future__ import annotations
 
 import io
+import os
 import sys
 import time
 from pathlib import Path
@@ -244,3 +245,68 @@ def test_lazy_pages():
     assert made == ["b"] and pages.missing() == ["a"]
     with pytest.raises(KeyError):
         pages["x"]
+
+
+def test_count_files_does_not_read_content(tmp_path, monkeypatch):
+    monkeypatch.setenv("ANTIVIR_HOME", str(tmp_path / "home"))
+    from antivir.config import Settings
+    from antivir.scanner import Scanner
+
+    d = tmp_path / "data"
+    d.mkdir()
+    (d / "a.exe").write_bytes(b"MZ" + b"\0" * 60)
+    (d / "b.txt").write_text("text")
+    (d / "c.dat").write_bytes(b"MZ\0\0")  # spustitelný soubor bez „nebezpečné“ přípony
+    (d / "sub").mkdir()
+    (d / "sub" / "d.jpg").write_bytes(b"\xff\xd8\xff")
+    scanner = Scanner(Settings(tmp_path / "s.json"), None, None)
+    opened = []
+    real_open = open
+
+    def spy(path, *a, **k):
+        opened.append(str(path))
+        return real_open(path, *a, **k)
+
+    monkeypatch.setattr("builtins.open", spy)
+    assert scanner.count_files([str(d)]) == 4
+    assert opened == []  # jen názvy, žádné čtení souborů
+    assert scanner.count_files([str(d)], cancel=lambda: True) == 4  # přerušení se kontroluje po 500 souborech
+    monkeypatch.setattr("builtins.open", real_open)
+    seen = [0]
+    wanted = sorted(os.path.basename(p) for p in scanner.iter_files([str(d)], seen))
+    assert wanted == ["a.exe", "c.dat"] and seen == [4]
+
+
+def test_yara_reload_while_matching(tmp_path):
+    """Nová pravidla (aktualizace YARA Forge) se ukládají do mezipaměti dřív, než je začnou používat
+    ostatní vlákna – ukládání používaných pravidel shazovalo libyara (segfault)."""
+    import threading
+
+    from antivir import yara_engine
+
+    if yara_engine.yara is None:
+        pytest.skip("yara-python není nainstalováno")
+    rules = Path(yara_engine.__file__).parent / "rules"
+    cache = tmp_path / "y.yarc"
+    y = yara_engine.YaraEngine([rules], cache)
+    data = [os.urandom(200_000), b"MZ" + os.urandom(300_000), b"powershell -enc " * 5000]
+    stop = threading.Event()
+
+    def worker():
+        i = 0
+        while not stop.is_set():
+            y.match(data[i % len(data)])
+            i += 1
+
+    threads = [threading.Thread(target=worker) for _ in range(3)]
+    for t in threads:
+        t.start()
+    try:
+        for _ in range(8):
+            cache.with_suffix(".json").unlink(missing_ok=True)  # vynutí kompilaci a uložení
+            y.reload([rules])
+    finally:
+        stop.set()
+        for t in threads:
+            t.join()
+    assert y.rules is not None and cache.exists()

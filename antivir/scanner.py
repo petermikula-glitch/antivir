@@ -289,12 +289,17 @@ class Scanner:
         return head[:2] == b"MZ" or head == b"PK\x03\x04" or head == b"\x7fELF" or head == b"7z\xbc\xaf" \
             or head == b"Rar!" or head == b"\xd0\xcf\x11\xe0"
 
-    def iter_files(self, targets: Iterable[str]) -> Iterator[str]:
+    def iter_files(self, targets: Iterable[str], seen: list | None = None,
+                   check_content: bool = True) -> Iterator[str]:
+        """Soubory ke kontrole. `seen` = [počet] – započítá každý prošlý soubor (i ten, který se pak
+        nekontroluje); `check_content=False` vrací všechny soubory bez čtení hlaviček (rychlé počítání)."""
         exclusions = list(self.settings.get("exclusions") or []) + [str(quarantine_dir())]
         for target in targets:
             if self._excluded(target, exclusions):
                 continue
             if os.path.isfile(target):
+                if seen is not None:
+                    seen[0] += 1
                 yield target
                 continue
             for root, dirs, files in os.walk(target, onerror=lambda e: None):
@@ -305,8 +310,19 @@ class Scanner:
                     full = os.path.join(root, name)
                     if os.path.islink(full) or self._excluded(full, exclusions):
                         continue
-                    if self._wanted(full):
+                    if seen is not None:
+                        seen[0] += 1
+                    if not check_content or self._wanted(full):
                         yield full
+
+    def count_files(self, targets: Iterable[str], cancel: Callable[[], bool] | None = None) -> int | None:
+        """Kolik souborů sken projde (jen názvy, bez otevírání souborů). None = přerušeno."""
+        n = 0
+        for _ in self.iter_files(targets, check_content=False):
+            n += 1
+            if cancel is not None and n % 500 == 0 and cancel():
+                return None
+        return n
 
     def scan_workers(self) -> int:
         """Počet souběžně kontrolovaných souborů (čtení disku, otisk i YARA uvolňují GIL)."""
@@ -344,6 +360,7 @@ class Scanner:
         use_defender: bool | None = None,
         use_cache: bool = True,
         workers: int | None = None,
+        seen: list | None = None,
     ) -> ScanSummary:
         """Zkontroluje soubory a složky. Zpětná volání běží ve vlákně, které funkci zavolalo."""
         if use_defender is None:
@@ -379,7 +396,7 @@ class Scanner:
             return False
 
         if workers <= 1:
-            for path in self.iter_files(targets):
+            for path in self.iter_files(targets, seen):
                 if cancelled():
                     break
                 handle(*self._scan_one(path, cache, generation, use_defender))
@@ -388,7 +405,7 @@ class Scanner:
 
             with ThreadPoolExecutor(workers, thread_name_prefix="scan") as pool:
                 pending: set = set()
-                for path in self.iter_files(targets):
+                for path in self.iter_files(targets, seen):
                     if cancelled():
                         break
                     pending.add(pool.submit(self._scan_one, path, cache, generation, use_defender))
