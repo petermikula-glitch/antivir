@@ -127,6 +127,25 @@ def parse_threatfox(lines: Iterable[str]) -> tuple[dict[str, str], dict[str, str
     return ips, domains
 
 
+def parse_threatfox_hashes(lines: Iterable[str]) -> list[tuple[str, str]]:
+    """Otisky SHA-256 malwaru z exportu ThreatFox → [(sha256, název)] pro databázi virů."""
+    from .updater import EMPTY, HEX64, col, csv_records
+
+    result = []
+    for header, row in csv_records(lines):
+        if not header:
+            continue
+        value = col(header, row, "ioc_value", "ioc").lower()
+        if col(header, row, "ioc_type").lower() != "sha256_hash" or not HEX64.match(value):
+            continue
+        conf = col(header, row, "confidence_level")
+        if conf.isdigit() and int(conf) < 50:
+            continue
+        name = col(header, row, "malware_printable", "malware")
+        result.append((value, f"{name if name.lower() not in EMPTY else 'Malware'} [ThreatFox]"))
+    return result
+
+
 def parse_threatfox_csv(lines: Iterable[str]) -> dict[str, str]:
     return parse_threatfox(lines)[0]
 
@@ -168,6 +187,8 @@ class Blocklist:
         self.domains: dict[str, str] = {}
         self.updated: str | None = None
         self.errors: list[tuple[str, str]] = []
+        self.hashes: list[tuple[str, str]] = []
+        self.hashes_added = 0
         self.load()
 
     def load(self) -> None:
@@ -205,6 +226,7 @@ class Blocklist:
 
         ips: dict[str, str] = {}
         domains: dict[str, str] = {}
+        hashes: list[tuple[str, str]] = []
         errors = []
         sources = [("feodo", FEODO_URL)]
         for kind in ("threatfox", "urlhaus"):
@@ -228,12 +250,15 @@ class Blocklist:
                 if kind == "feodo":
                     ips.update(parse_ip_list(lines, "řídicí server botnetu [Feodo Tracker]"))
                 else:
+                    if kind == "threatfox":
+                        hashes = parse_threatfox_hashes(lines)
                     new_ips, new_domains = (parse_threatfox if kind == "threatfox" else parse_urlhaus_csv)(lines)
                     for ip, name in new_ips.items():
                         ips.setdefault(ip, name)
                     for d, name in new_domains.items():
                         domains.setdefault(d, name)
         self.errors = errors
+        self.hashes = hashes
         if not ips and not domains:
             errors.sort(key=lambda e: ["feodo", "threatfox", "urlhaus"].index(e[0]))
             msgs = {m for _, m in errors}

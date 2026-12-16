@@ -24,11 +24,14 @@ def ipc_dir() -> Path:
     return path
 
 
-def send(action: str, paths: list[str] | None = None) -> Path:
+def send(action: str, paths: list[str] | None = None, uri: str = "") -> Path:
     paths = [os.path.abspath(p) for p in (paths or [])]
     target = ipc_dir() / f"{action}-{time.time_ns()}-{uuid.uuid4().hex[:8]}.json"
     tmp = target.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"action": action, "paths": paths, "time": time.time()}), encoding="utf-8")
+    payload = {"action": action, "paths": paths, "time": time.time()}
+    if uri:
+        payload["uri"] = uri[:300]
+    tmp.write_text(json.dumps(payload), encoding="utf-8")
     os.replace(tmp, target)
     return target
 
@@ -54,5 +57,7 @@ def receive() -> list[dict]:
                 data["paths"] = [p for p in data["paths"] if isinstance(p, str) and os.path.exists(p)]
                 out.append(data)
             elif data.get("action") == "show":
+                out.append(data)
+            elif data.get("action") == "uri" and isinstance(data.get("uri"), str):
                 out.append(data)
     return out

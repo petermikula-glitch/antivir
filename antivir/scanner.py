@@ -241,6 +241,29 @@ class Scanner:
                     if self._wanted(full):
                         yield full
 
+    def scan_workers(self) -> int:
+        """Počet souběžně kontrolovaných souborů (čtení disku, otisk i YARA uvolňují GIL)."""
+        configured = int(self.settings.get("scan_threads") or 0)
+        if configured > 0:
+            return min(configured, 16)
+        return max(1, min(4, (os.cpu_count() or 2) - 1))
+
+    def _scan_one(self, path: str, cache, generation: str, use_defender: bool) -> tuple[str, ScanResult | None]:
+        """Zkontroluje jeden soubor; None = nezměněný čistý soubor z mezipaměti."""
+        st = None
+        if cache is not None:
+            try:
+                st = os.stat(path)
+                sha = cache.lookup(path, st, generation)
+            except OSError:
+                sha = None
+            if sha and not self.sigdb.lookup(sha):
+                return path, None
+        result = self.scan_file(path, use_defender=use_defender)
+        if cache is not None and st is not None and result.verdict == CLEAN and result.sha256:
+            cache.mark_clean(path, st, generation, result.sha256)
+        return path, result
+
     def scan_paths(
         self,
         targets: Iterable[str],
@@ -249,48 +272,65 @@ class Scanner:
         cancel: threading.Event | None = None,
         use_defender: bool | None = None,
         use_cache: bool = True,
+        workers: int | None = None,
     ) -> ScanSummary:
+        """Zkontroluje soubory a složky. Zpětná volání běží ve vlákně, které funkci zavolalo."""
         if use_defender is None:
             use_defender = bool(self.settings.get("defender_on_scan"))
+        workers = self.scan_workers() if workers is None else max(1, workers)
         summary = ScanSummary()
         start = time.monotonic()
-        last_report = 0.0
+        last_report = [0.0]
         cache = self.cache if use_cache and self.settings.get("scan_cache") else None
         generation = self.generation() if cache is not None else ""
-        for path in self.iter_files(targets):
+
+        def handle(path: str, result: ScanResult | None) -> None:
+            summary.files_scanned += 1
+            if result is None:
+                summary.cached += 1
+            else:
+                if result.verdict == ERROR:
+                    summary.errors += 1
+                if result.is_threat:
+                    summary.threats.append(result)
+                    log.warning("Nalezeno: %s – %s", path, result.description)
+                    if on_threat:
+                        on_threat(result)
+            now = time.monotonic()
+            if on_progress and now - last_report[0] > 0.1:
+                last_report[0] = now
+                on_progress(summary.files_scanned, path)
+
+        def cancelled() -> bool:
             if cancel is not None and cancel.is_set():
                 summary.cancelled = True
-                break
-            st = None
-            if cache is not None:
-                try:
-                    st = os.stat(path)
-                    sha = cache.lookup(path, st, generation)
-                except OSError:
-                    sha = None
-                if sha and not self.sigdb.lookup(sha):
-                    summary.files_scanned += 1
-                    summary.cached += 1
-                    now = time.monotonic()
-                    if on_progress and now - last_report > 0.1:
-                        last_report = now
-                        on_progress(summary.files_scanned, path)
-                    continue
-            result = self.scan_file(path, use_defender=use_defender)
-            if cache is not None and st is not None and result.verdict == CLEAN and result.sha256:
-                cache.mark_clean(path, st, generation, result.sha256)
-            summary.files_scanned += 1
-            if result.verdict == ERROR:
-                summary.errors += 1
-            if result.is_threat:
-                summary.threats.append(result)
-                log.warning("Nalezeno: %s – %s", path, result.description)
-                if on_threat:
-                    on_threat(result)
-            now = time.monotonic()
-            if on_progress and now - last_report > 0.1:
-                last_report = now
-                on_progress(summary.files_scanned, path)
+                return True
+            return False
+
+        if workers <= 1:
+            for path in self.iter_files(targets):
+                if cancelled():
+                    break
+                handle(*self._scan_one(path, cache, generation, use_defender))
+        else:
+            from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+
+            with ThreadPoolExecutor(workers, thread_name_prefix="scan") as pool:
+                pending: set = set()
+                for path in self.iter_files(targets):
+                    if cancelled():
+                        break
+                    pending.add(pool.submit(self._scan_one, path, cache, generation, use_defender))
+                    if len(pending) >= workers * 4:
+                        done, pending = wait(pending, return_when=FIRST_COMPLETED)
+                        for fut in done:
+                            handle(*fut.result())
+                if summary.cancelled:
+                    for fut in pending:
+                        fut.cancel()
+                for fut in pending:
+                    if not fut.cancelled():
+                        handle(*fut.result())
         if cache is not None:
             cache.flush()
         summary.duration = time.monotonic() - start

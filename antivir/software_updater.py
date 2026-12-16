@@ -98,3 +98,42 @@ def upgrade(ids: list | None = None) -> subprocess.Popen | None:
         ["cmd.exe", "/c", f"title Antivir - aktualizace aplikací & {cmds} & echo. & pause"],
         creationflags=flags,
     )
+
+
+def auto_candidates(updates: list[AppUpdate], exclude: list[str]) -> list[AppUpdate]:
+    """Aplikace vhodné k automatické aktualizaci: známé ID i verze, ne vynechané uživatelem."""
+    skip = {e.lower() for e in exclude or []}
+    result = []
+    for u in updates:
+        version = (u.version or "").strip().lower()
+        if not u.id_complete or u.id.lower() in skip or not version or version.startswith("<") \
+                or version in ("unknown", "neznámé"):
+            continue
+        result.append(u)
+    return result
+
+
+def upgrade_quiet(items: list[AppUpdate], timeout_each: int = 900, runner=subprocess.run,
+                  exe: str | None = None) -> list[tuple[AppUpdate, bool, str]]:
+    """Tichá aktualizace na pozadí (bez okna). Vrací [(aplikace, úspěch, popis)]."""
+    exe = exe or winget_path()
+    if not exe:
+        raise RuntimeError("Správce balíčků winget není nainstalován.")
+    results = []
+    for item in items:
+        cmd = [exe, "upgrade", "--id", item.id, "--exact", "--silent", "--disable-interactivity",
+               "--accept-package-agreements", "--accept-source-agreements"]
+        if item.source in SOURCES:
+            cmd += ["--source", item.source]
+        try:
+            proc = runner(cmd, capture_output=True, stdin=subprocess.DEVNULL, timeout=timeout_each,
+                          creationflags=NO_WINDOW)
+        except subprocess.TimeoutExpired:
+            results.append((item, False, "vypršel čas"))
+            continue
+        except OSError as exc:
+            results.append((item, False, str(exc)))
+            continue
+        ok = proc.returncode == 0
+        results.append((item, ok, "aktualizováno" if ok else f"chyba {proc.returncode & 0xFFFFFFFF:#x}"))
+    return results

@@ -178,6 +178,15 @@ DEFAULTS: dict = {
     "weekly_report": True,
     "last_report": None,
     "dns_provider": "",
+    # v1.5
+    "motw_check": True,              # přísnější kontrola programů stažených z internetu
+    "watch_email_attachments": True,  # sledovat složky s přílohami Outlooku
+    "auto_app_updates": False,       # jednou týdně aktualizovat aplikace přes winget
+    "last_auto_app_update": None,
+    "auto_app_exclude": [],
+    "native_toasts": True,
+    "theme": "system",               # system / light / dark
+    "scan_threads": 0,               # 0 = automaticky podle procesoru
     # Aktualizace aplikace z GitHub Releases
     "app_auto_update": True,
     "update_repo": "petermikula-glitch/antivir",
@@ -232,6 +241,11 @@ class Settings:
             tmp = self.path.with_suffix(".tmp")
             tmp.write_text(json.dumps(self._data, indent=2, ensure_ascii=False), encoding="utf-8")
             os.replace(tmp, self.path)
+
+    def snapshot(self) -> dict:
+        """Kopie všech hodnot (např. pro diagnostiku)."""
+        with self._lock:
+            return json.loads(json.dumps(self._data))
 
     def get(self, key: str):
         with self._lock:

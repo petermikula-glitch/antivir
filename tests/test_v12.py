@@ -95,7 +95,7 @@ def test_large_and_duplicates(tmp_path):
     data = os.urandom(2 * 1024 * 1024)
     a = _make(tmp_path / "a" / "film.mkv", data)
     b = _make(tmp_path / "b" / "film-kopie.mkv", data)
-    _make(tmp_path / "c" / "jiny.mkv", data[:-1] + b"\0")
+    _make(tmp_path / "c" / "jiny.mkv", data[:-1] + bytes([data[-1] ^ 0xFF]))  # vždy jiný poslední bajt
     _make(tmp_path / "AppData" / "skip.mkv", data)
     big = cleaner.find_large_files(str(tmp_path), min_mb=1)
     assert len(big) == 3

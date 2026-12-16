@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import subprocess
 import time
 from dataclasses import dataclass
@@ -41,8 +42,22 @@ try { $r.fw = @(Get-NetFirewallProfile -ErrorAction Stop |
       ForEach-Object { @{ name = [string]$_.Name; enabled = ([string]$_.Enabled -eq 'True') } }) } catch {}
 try { $d = (New-Object -ComObject Microsoft.Update.AutoUpdate).Results.LastInstallationSuccessDate
       if ($d) { $r.wu = ([datetime]$d).ToString('yyyy-MM-dd') } } catch {}
+try { $t = @(Get-PnpDevice -Class SecurityDevices -PresentOnly -ErrorAction Stop |
+      Where-Object { $_.FriendlyName -match 'Trusted Platform|TPM' })
+      $r.tpm = @{ present = ($t.Count -gt 0); ok = (@($t | Where-Object { $_.Status -eq 'OK' }).Count -gt 0);
+                  name = [string]($t | Select-Object -First 1).FriendlyName } } catch {}
+try { $drive = $env:SystemDrive
+      $r.bitlocker = [int](New-Object -ComObject Shell.Application).NameSpace($drive + '\').Self.ExtendedProperty(
+          'System.Volume.BitLockerProtection') } catch {}
+try { $dg = Get-CimInstance -Namespace root/Microsoft/Windows/DeviceGuard -ClassName Win32_DeviceGuard -ErrorAction Stop
+      $r.vbs_running = @($dg.SecurityServicesRunning) } catch {}
 $r | ConvertTo-Json -Depth 4 -Compress
 """
+
+# System.Volume.BitLockerProtection: 1 zapnuto, 2 vypnuto, 3 šifruje se, 4 dešifruje se,
+# 5 pozastaveno, 6 zapnuto (zamčeno), 0 nelze šifrovat
+BITLOCKER_ON = {1, 3, 6}
+BITLOCKER_OFF = {2, 4, 5}
 
 
 def decode_product_state(state: int) -> tuple[bool, bool]:
@@ -97,6 +112,42 @@ def _wifi() -> dict | None:
     return {"ssid": ssid, "auth": auth}
 
 
+def _user_folder(name: str) -> str:
+    """Skutečné umístění složky Dokumenty/Plocha (může být přesměrováno do OneDrivu)."""
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders") as k:
+            return os.path.expandvars(winreg.QueryValueEx(k, name)[0])
+    except OSError:
+        return ""
+
+
+def backup_status() -> dict:
+    """Zjistí, zda se dokumenty zálohují (OneDrive, Historie souborů)."""
+    folders = {"documents": _user_folder("Personal"), "desktop": _user_folder("Desktop")}
+    onedrive = [os.environ.get(v, "") for v in ("OneDrive", "OneDriveConsumer", "OneDriveCommercial")]
+    local = os.environ.get("LOCALAPPDATA", "")
+    file_history = bool(local) and os.path.isdir(
+        os.path.join(local, "Microsoft", "Windows", "FileHistory", "Configuration"))
+    return {"folders": folders, "onedrive": [o for o in onedrive if o], "file_history": file_history}
+
+
+def backup_ok(info: dict) -> tuple[bool, str]:
+    """(zálohováno, popis) podle `backup_status()`."""
+    roots = [os.path.normcase(r).rstrip("\\/") for r in info.get("onedrive") or []]
+    synced = [name for name, path in (info.get("folders") or {}).items()
+              if path and any(os.path.normcase(path).startswith(r + os.sep) or os.path.normcase(path) == r
+                              for r in roots)]
+    ways = []
+    if synced:
+        ways.append("OneDrive (" + ", ".join({"documents": "Dokumenty", "desktop": "Plocha"}[n] for n in synced) + ")")
+    if info.get("file_history"):
+        ways.append("Historie souborů")
+    return bool(ways), ", ".join(ways)
+
+
 def gather(app_updates: list | None = None) -> dict:
     """Shromáždí stav systému (jen Windows). `app_updates` = již zjištěné aktualizace aplikací."""
     data: dict = {}
@@ -108,6 +159,13 @@ def gather(app_updates: list | None = None) -> dict:
     data["uac_prompt"] = _reg_dword("HKLM", policies, "ConsentPromptBehaviorAdmin")
     data["rdp_deny"] = _reg_dword("HKLM", r"SYSTEM\CurrentControlSet\Control\Terminal Server", "fDenyTSConnections")
     data["smb1"] = _reg_key_exists(r"SYSTEM\CurrentControlSet\Services\mrxsmb10")
+    control = r"SYSTEM\CurrentControlSet\Control"
+    data["secure_boot"] = _reg_dword("HKLM", control + r"\SecureBoot\State", "UEFISecureBootEnabled")
+    data["hvci"] = _reg_dword("HKLM", control + r"\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity",
+                              "Enabled")
+    data["driver_blocklist"] = _reg_dword("HKLM", control + r"\CI\Config", "VulnerableDriverBlocklistEnable")
+    data["sac"] = _reg_dword("HKLM", control + r"\CI\Policy", "VerifiedAndReputablePolicyState")
+    data["backup"] = backup_status()
     data["wifi"] = _wifi()
     if app_updates is None:
         try:
@@ -265,6 +323,75 @@ def evaluate(data: dict) -> list[Check]:
         elif "WPA" in auth:
             checks.append(Check("wifi", "Zabezpečení Wi-Fi", OK, f"Síť „{wifi['ssid']}“: {wifi.get('auth')}"))
 
+    # Ochrana hardwaru a systému
+    sb = data.get("secure_boot")
+    if sb == 1:
+        checks.append(Check("secure_boot", "Bezpečné spouštění (Secure Boot)", OK, "Zapnuto."))
+    elif sb == 0:
+        checks.append(Check("secure_boot", "Bezpečné spouštění (Secure Boot)", WARN,
+                            "Vypnuto – malware typu bootkit se může spustit dřív než Windows. Zapíná se "
+                            "v nastavení UEFI (BIOSu) počítače."))
+    tpm = data.get("tpm")
+    if isinstance(tpm, dict):
+        if tpm.get("present") and tpm.get("ok"):
+            checks.append(Check("tpm", "Bezpečnostní čip TPM", OK, tpm.get("name") or "Přítomen."))
+        elif tpm.get("present"):
+            checks.append(Check("tpm", "Bezpečnostní čip TPM", WARN, "Čip TPM hlásí chybu.",
+                                "Otevřít Zabezpečení zařízení"))
+        else:
+            checks.append(Check("tpm", "Bezpečnostní čip TPM", INFO,
+                                "Nenalezen nebo vypnutý v UEFI (BIOSu). Bez něj nefunguje BitLocker ani "
+                                "Windows Hello naplno."))
+    bl = data.get("bitlocker")
+    if bl in BITLOCKER_ON:
+        checks.append(Check("bitlocker", "Šifrování disku (BitLocker)", OK,
+                            "Systémový disk je šifrovaný." if bl != 3 else "Disk se právě šifruje."))
+    elif bl in BITLOCKER_OFF:
+        checks.append(Check("bitlocker", "Šifrování disku (BitLocker)", INFO,
+                            ("Šifrování je pozastavené." if bl == 5 else "Systémový disk není šifrovaný.")
+                            + " Při ztrátě nebo krádeži notebooku si pak kdokoli přečte vaše soubory.",
+                            "Otevřít nastavení"))
+    hvci = data.get("hvci")
+    running = data.get("vbs_running")
+    hvci_on = hvci == 1 or (isinstance(running, list) and 2 in running)
+    if hvci is not None or running is not None:
+        if hvci_on:
+            checks.append(Check("hvci", "Integrita paměti", OK, "Zapnuto – ovladače nemohou podvrhnout kód jádra."))
+        else:
+            checks.append(Check("hvci", "Integrita paměti", INFO,
+                                "Vypnuto. Integrita paměti brání škodlivým ovladačům ovládnout jádro Windows. "
+                                "Zapíná se v Zabezpečení zařízení → Izolace jádra (může vyžadovat restart; "
+                                "některé starší ovladače ji blokují).", "Otevřít Izolaci jádra"))
+    dbl = data.get("driver_blocklist")
+    if dbl == 0:
+        checks.append(Check("driver_blocklist", "Blokování zranitelných ovladačů", WARN,
+                            "Vypnuto – útočníci zneužívají známé zranitelné ovladače k vypnutí antiviru.",
+                            "Otevřít Izolaci jádra"))
+    elif dbl == 1 or hvci_on:
+        checks.append(Check("driver_blocklist", "Blokování zranitelných ovladačů", OK, "Zapnuto."))
+    sac = data.get("sac")
+    if sac == 1:
+        checks.append(Check("sac", "Inteligentní řízení aplikací", OK,
+                            "Zapnuto – Windows blokuje neznámé a nepodepsané programy."))
+    elif sac == 2:
+        checks.append(Check("sac", "Inteligentní řízení aplikací", INFO,
+                            "Ve zkušebním režimu – Windows zjišťuje, zda ho lze zapnout.",
+                            "Otevřít nastavení"))
+    elif sac == 0:
+        checks.append(Check("sac", "Inteligentní řízení aplikací", INFO,
+                            "Vypnuto. Smart App Control blokuje neznámé programy ještě před spuštěním.",
+                            "Otevřít nastavení"))
+    backup = data.get("backup")
+    if isinstance(backup, dict):
+        ok, how = backup_ok(backup)
+        if ok:
+            checks.append(Check("backup", "Zálohování dokumentů", OK, f"Zálohuje se: {how}."))
+        else:
+            checks.append(Check("backup", "Zálohování dokumentů", WARN,
+                                "Dokumenty se nezálohují. Záloha je nejlepší ochrana proti ransomwaru i "
+                                "poruše disku – zapněte zálohu do OneDrivu nebo Historii souborů na externí disk.",
+                                "Nastavit zálohu"))
+
     # Zastaralé aplikace
     updates = data.get("updates")
     if updates:
@@ -289,11 +416,24 @@ SETTINGS_URI = {
     "firewall": "windowsdefender://network/",
     "windows_update": "ms-settings:windowsupdate",
     "rdp": "ms-settings:remotedesktop",
+    "tpm": "windowsdefender://devicesecurity/",
+    "hvci": "windowsdefender://coreisolation/",
+    "driver_blocklist": "windowsdefender://coreisolation/",
+    "sac": "windowsdefender://smartapp/",
+    "backup": "ms-settings:backup",
+    "bitlocker": "ms-settings:deviceencryption",
 }
 
 
 def fix(check_id: str) -> bool:
     """Provede opravu. True = provedeno (nebo otevřeno nastavení)."""
+    if check_id == "bitlocker":
+        # Edice Pro/Enterprise mají ovládací panel BitLockeru, Home jen „Šifrování zařízení“.
+        try:
+            subprocess.Popen(["control.exe", "/name", "Microsoft.BitLockerDriveEncryption"])
+        except OSError:
+            winutil.open_uri(SETTINGS_URI["bitlocker"])
+        return True
     if check_id in SETTINGS_URI and check_id != "firewall":
         winutil.open_uri(SETTINGS_URI[check_id])
         return True

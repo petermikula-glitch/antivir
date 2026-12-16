@@ -6,8 +6,10 @@ zneužité ke stažení malwaru (certutil, mshta, regsvr32, bitsadmin…) a př�
 ransomwaru – mazání stínových kopií a záloh. U nejnebezpečnějších akcí se proces
 okamžitě pozastaví.
 
-Omezení: nové procesy se zjišťují dotazováním (každou sekundu), takže velmi
-krátké procesy mohou uniknout. Úplné sledování by vyžadovalo ovladač jádra.
+Nové procesy se zjišťují porovnáním seznamu PID (jedno levné systémové volání
+dvakrát za sekundu); podrobnosti (příkazová řádka, rodič) se čtou jen u procesů,
+kterých se pravidla týkají. Omezení: velmi krátké procesy mohou uniknout – úplné
+sledování by vyžadovalo ovladač jádra nebo práva správce (ETW).
 """
 
 from __future__ import annotations
@@ -134,8 +136,12 @@ def evaluate(name: str, cmdline: str, parent: str) -> list[Rule | tuple[str, str
     return hits
 
 
+# Procesy, u kterých má smysl číst příkazovou řádku (ostatní se přeskočí – šetří procesor).
+WATCHED = frozenset(SCRIPT_HOSTS | {p for r in RULES for p in r.process})
+
+
 class BehaviorMonitor:
-    def __init__(self, settings, on_alert: Callable[[BehaviorAlert], None] | None = None, interval: float = 1.0,
+    def __init__(self, settings, on_alert: Callable[[BehaviorAlert], None] | None = None, interval: float = 0.5,
                  suspender: Callable[[int], bool] | None = None):
         self.settings = settings
         self.on_alert = on_alert
@@ -177,6 +183,8 @@ class BehaviorMonitor:
         pids = set(psutil.pids())
         new = pids - self._seen
         self._seen = pids
+        if self._alerted:
+            self._alerted = {a for a in self._alerted if a[0] in pids}
         alerts = []
         for pid in sorted(new):
             alert = self.check_pid(pid)
@@ -197,6 +205,8 @@ class BehaviorMonitor:
             p = psutil.Process(pid)
             with p.oneshot():
                 name = p.name()
+                if name.lower() not in WATCHED and all(r.process for r in RULES):
+                    return None  # běžný program – příkazovou řádku nečteme
                 exe = p.exe() or ""
                 cmd = " ".join(p.cmdline())
                 ppid = p.ppid()
