@@ -7,7 +7,7 @@ from tkinter import messagebox, ttk
 
 from .. import APP_NAME, privacy, security_check
 from ..config import IS_WINDOWS
-from .common import GRAY, GREEN, RED, Page, folder_list, make_tree
+from .common import BORDER, GRAY, GREEN, RED, Page, folder_list, make_tree
 
 
 class ProtectionPage(Page):
@@ -96,7 +96,8 @@ class ProtectionPage(Page):
             "nebo peněženky kryptoměn, se zastaví (ochrana hesel). Nejnebezpečnější programy se okamžitě "
             "pozastaví a Antivir se zeptá, co s nimi.")).pack(anchor="w", pady=(0, 8))
         ttk.Label(tab, text="Povolené programy a příkazy (nebudou hlášeny):").pack(anchor="w")
-        self.beh_lb = tk.Listbox(tab, height=5, relief="solid", borderwidth=1)
+        self.beh_lb = tk.Listbox(tab, height=5, relief="flat", borderwidth=0, highlightthickness=1,
+                                 highlightbackground=BORDER)
         self.beh_lb.pack(fill="x", pady=(2, 4))
         for t in s.get("behavior_trusted"):
             self.beh_lb.insert("end", t)

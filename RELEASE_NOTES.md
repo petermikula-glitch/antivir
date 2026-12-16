@@ -1,3 +1,27 @@
+## Antivir 1.8.0
+
+Rychlejší, srozumitelnější a hezčí – a s ochranou proti útokům přes zranitelné ovladače.
+
+**Ochrana proti zneužitelným ovladačům (BYOVD)**
+- Útočníci (hlavně ransomwarové skupiny) nahrávají legální, ale zranitelné ovladače, aby z jádra Windows vypnuli antivirus. Antivir teď zná otisky těchto ovladačů z veřejného seznamu [LOLDrivers](https://www.loldrivers.io) (aktualizace jednou týdně).
+- Takový ovladač označí při skenování, i když je platně podepsaný.
+- **Kontrola zabezpečení** ukáže nainstalované zneužitelné ovladače a tlačítkem **Opravit** je zakáže; hlídač systému nabídne zákaz i u nově nainstalované služby ovladače.
+
+**„Proč to bylo označeno?“**
+- U nálezu ve výsledcích skenu i v karanténě je tlačítko **Proč?** (nebo dvojklik): srozumitelně vysvětlí, co soubor označilo (signatura, YARA, heuristika, Defender…), jak jisté to je a co doporučujeme udělat.
+- V karanténě nová volba **Obnovit a už nehlásit** – soubor vrátí a přidá do výjimek; ve výsledcích skenu volba **Důvěřuji – přidat do výjimek**.
+
+**Doporučená akce v poplachu**
+- Okno s poplachem zvýrazní doporučené tlačítko („Doporučujeme: …“) a spustí ho i klávesou Enter.
+
+**Rychlejší ověřování podpisů**
+- Digitální podpisy se ověřují přímo přes Windows (WinVerifyTrust, včetně podpisů v katalozích systému) místo pomalého PowerShellu – kontrola procesů, programů po spuštění a stažených souborů je výrazně rychlejší.
+
+**Nový vzhled ve stylu Windows 11**
+- Přepínače místo zaškrtávacích políček, plochá tlačítka s modrým zvýrazněním hlavní akce, ikony v nabídce vlevo (písmo ikon Windows), jednotný vzhled ve světlém i tmavém režimu.
+
+Instalace: stáhněte `Antivir-Setup-1.8.0.exe` níže. Nainstalované verze od 1.2.0 se aktualizují samy.
+
 ## Antivir 1.7.1
 
 Opravná verze po kompletní revizi 1.7.0.

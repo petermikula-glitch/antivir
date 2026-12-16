@@ -186,3 +186,110 @@ def test_check_installed_and_security_check(tmp_path):
     assert ok["vuln_drivers"].status == security_check.OK
     assert "vuln_drivers" not in {c.id for c in security_check.evaluate({"vuln_drivers": None})}
     assert "sc.exe config 'RTCore64' start= disabled" in drivers.disable_script("RTCore64")
+
+
+# ------------------------------------------------------------ vysvětlení nálezu
+def test_explain_certainty_and_text():
+    from antivir.explain import LIKELY, MAYBE, SURE, explain
+
+    e = explain("signatura: Win.Trojan.Agent; heuristika: zabalený soubor")
+    assert e.certainty == SURE and e.title == "Soubor je škodlivý"
+    assert len(e.reasons) == 2 and "abuse.ch" in e.reasons[0]
+    assert e.text.startswith("Proč:") and "• " in e.text and "Doporučujeme" in e.text
+
+    e = explain("yara: Lumma_Stealer (v archivu: setup.exe)")
+    assert e.certainty == LIKELY and "„setup.exe“" in e.reasons[0]
+    assert "přesunout do karantény" in e.advice
+
+    e = explain("heuristika: dvojitá přípona")
+    assert e.certainty == MAYBE and "VirusTotal" in e.advice
+
+    e = explain("ovladače: Zranitelný ovladač zneužívaný k vypnutí antiviru (RTCore64.sys)")
+    assert e.certainty == LIKELY and "LOLDrivers" in e.reasons[0]
+    assert explain("ovladače: Škodlivý ovladač jádra (x.sys)").certainty == SURE
+
+    assert explain("").title == "Bez nálezu"
+    assert explain("něco neznámého").reasons == ["něco neznámého"]
+
+
+def test_explain_in_quarantine():
+    from antivir.explain import explain
+
+    sure = explain("signatura: X", in_quarantine=True)
+    assert "smazat natrvalo" in sure.advice and "přesunout" not in sure.advice
+    likely = explain("yara: Y", in_quarantine=True)
+    assert "ponechat v karanténě" in likely.advice and "Obnovit a už nehlásit" in likely.advice
+    maybe = explain("heuristika: Z", in_quarantine=True)
+    assert maybe.title == "Soubor je podezřelý" and "Obnovit a už nehlásit" in maybe.advice
+
+
+# ------------------------------------------------------------ vzhled
+def test_switch_images():
+    pytest.importorskip("PIL")
+    pytest.importorskip("tkinter")
+    from antivir.gui import common
+
+    imgs = common._switch_images((40, 20))
+    assert set(imgs) == {"off", "off_hover", "off_dis", "on", "on_hover", "on_dis"}
+    for img in imgs.values():
+        assert img.size == (40 + 10, 20) and img.mode == "RGBA"
+        # vpravo je průhledná mezera před textem
+        assert img.getpixel((45, 10))[3] == 0
+    on, off = imgs["on"], imgs["off"]
+    # u zapnutého je jezdec vpravo (bílý), u vypnutého vlevo
+    assert on.getpixel((30, 10))[:3] == (255, 255, 255)
+    assert off.getpixel((30, 10))[3] < 50
+
+
+def _tk_root():
+    tk = pytest.importorskip("tkinter")
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("bez displeje")
+    root.withdraw()
+    return root
+
+
+def test_action_dialog_recommended():
+    root = _tk_root()
+    try:
+        from tkinter import ttk
+
+        from antivir.gui import common
+
+        common.setup_styles(root)
+        done = []
+        d = common.ActionDialog(root, "Titulek", "Zpráva", [("Karanténa", lambda: done.append("q")),
+                                                            ("Ignorovat", None)], recommended=0, bell=False)
+        buttons = [w for w in d.top.winfo_children() for w in w.winfo_children() if isinstance(w, ttk.Button)]
+        assert [b.cget("style") for b in buttons] == ["Recommended.TButton", "Big.TButton"]
+        labels = [w.cget("text") for w in d.top.winfo_children() if w.winfo_class() == "Label"]
+        assert "Doporučujeme: Karanténa" in labels
+        d.top.event_generate("<Return>")
+        root.update()
+        assert done == ["q"]
+        # doporučené tlačítko bez akce se nezvýrazní
+        d = common.ActionDialog(root, "T", "Z", [("Zavřít", None)], recommended=0, bell=False)
+        labels = [w.cget("text") for w in d.top.winfo_children() if w.winfo_class() == "Label"]
+        assert not any(t.startswith("Doporučujeme") for t in labels)
+        d._click(None)
+    finally:
+        root.destroy()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="písmo ikon je jen ve Windows")
+def test_nav_icons_exist_in_windows_font():
+    pytest.importorskip("PIL")
+    pytest.importorskip("tkinter")
+    from antivir.gui import common
+
+    path = common.icon_font_path()
+    assert path, "písmo Segoe Fluent Icons / Segoe MDL2 Assets chybí"
+    rendered = {}
+    for key, char in common.NAV_ICONS.items():
+        img = common.icon_image(char, 32, "#000000", path)
+        assert img is not None, f"ikona {key} ({ord(char):X}) se nevykreslila"
+        rendered[key] = img.tobytes()
+    # chybějící znak by se vykreslil jako stejný náhradní obdélník
+    assert len(set(rendered.values())) == len(rendered)

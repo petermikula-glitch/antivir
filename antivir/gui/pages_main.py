@@ -12,9 +12,33 @@ from tkinter import filedialog, messagebox, ttk
 from .. import APP_NAME, autoruns, cleaner, processes, security_check, software_updater, winutil
 from ..config import full_scan_targets, quick_scan_targets
 from ..scanner import VERDICT_LABELS, ScanResult, ScanSummary
-from .common import BORDER, CARD, FONT, GRAY, GREEN, ORANGE, RED, Page, make_tree, px
+from .common import BLUE, BORDER, CARD, FONT, GRAY, GREEN, ORANGE, RED, ActionDialog, Page, make_tree, px
 
 log = logging.getLogger(__name__)
+
+
+def add_exclusion(app, path: str) -> None:
+    """Soubor do výjimek (sken ani ochrana v reálném čase ho už nebudou hlásit)."""
+    items = list(app.settings.get("exclusions") or [])
+    if path and path not in items:
+        items.append(path)
+        app.settings.set("exclusions", items)
+        log.info("Přidáno do výjimek: %s", path)
+    lb = getattr(app.pages.get("settings"), "excl_lb", None)
+    if lb is not None and path not in lb.get(0, "end"):
+        lb.insert("end", path)
+
+
+def show_explanation(app, path: str, description: str, actions: list) -> None:
+    """Okno „Proč to bylo označeno?“ s vysvětlením a doporučenou akcí.
+    `actions` = [(popisek, funkce)] – první je doporučená u jistých a pravděpodobných nálezů."""
+    from .. import explain
+
+    ex = explain.explain(description)
+    color = {explain.SURE: RED, explain.LIKELY: ORANGE}.get(ex.certainty, BLUE)
+    recommended = 0 if actions else None
+    ActionDialog(app.root, ex.title, f"{path}\n\n{ex.text}", actions + [("Zavřít", None)], color=color,
+                 recommended=recommended, bell=False)
 
 EVERY_DAY = ["každé pondělí", "každé úterý", "každou středu", "každý čtvrtek", "každý pátek",
              "každou sobotu", "každou neděli"]
@@ -41,11 +65,18 @@ class OverviewPage(Page):
         card.pack(fill="x")
         self.status_canvas = tk.Canvas(card, width=px(86), height=px(86), bg=CARD, highlightthickness=0)
         self.status_canvas.pack(side="left", padx=20, pady=16)
+        # Tlačítka se balí dřív než text, aby je dlouhý text nikdy neořízl.
+        btns = tk.Frame(card, bg=CARD)
+        btns.pack(side="right", padx=20)
+        self.smart_btn = ttk.Button(btns, text="Inteligentní kontrola", style="Accent.TButton",
+                                    command=self.smart_scan)
+        self.smart_btn.pack(fill="x")
+        ttk.Button(btns, text="Rychlý sken", command=lambda: app.pages["scan"].quick_scan()).pack(fill="x", pady=6)
         txt = tk.Frame(card, bg=CARD)
         txt.pack(side="left", fill="both", expand=True, pady=16)
         self.status_title = tk.Label(txt, text="", bg=CARD, font=(FONT, 20, "bold"), anchor="w")
         self.status_title.pack(fill="x")
-        self.status_sub = tk.Label(txt, text="", bg=CARD, fg=GRAY, font=(FONT, 10), anchor="w")
+        self.status_sub = tk.Label(txt, text="", bg=CARD, fg=GRAY, font=(FONT, 10), anchor="w", justify="left")
         self.status_sub.pack(fill="x")
         self.stats = tk.Label(txt, text="", bg=CARD, fg=GRAY, font=(FONT, 9), anchor="w", justify="left")
         self.stats.pack(fill="x", pady=(8, 0))
@@ -53,12 +84,8 @@ class OverviewPage(Page):
                                   justify="left", cursor="hand2")
         self.score_lbl.pack(fill="x", pady=(4, 0))
         self.score_lbl.bind("<Button-1>", lambda e: app.show_page("security"))
-        btns = tk.Frame(card, bg=CARD)
-        btns.pack(side="right", padx=20)
-        self.smart_btn = ttk.Button(btns, text="Inteligentní kontrola", style="Accent.TButton",
-                                    command=self.smart_scan)
-        self.smart_btn.pack(fill="x")
-        ttk.Button(btns, text="Rychlý sken", command=lambda: app.pages["scan"].quick_scan()).pack(fill="x", pady=6)
+        txt.bind("<Configure>", lambda e: [w.configure(wraplength=max(e.width - 4, 100))
+                                           for w in (self.status_sub, self.score_lbl)])
 
         # Inteligentní kontrola
         self.smart_frame = ttk.Frame(self)
@@ -91,7 +118,7 @@ class OverviewPage(Page):
             state = tk.Label(row, text="", bg=CARD, font=(FONT, 9, "bold"))
             state.pack(side="left")
             var = tk.BooleanVar(value=app.shield_running(key))
-            ttk.Checkbutton(row, text="Zapnuto", variable=var, style="Card.TCheckbutton",
+            ttk.Checkbutton(row, variable=var, style="Card.TCheckbutton",
                             command=lambda k=key, v=var: app.set_shield(k, v.get())).pack(side="right")
             self.shield_vars[key] = var
             self.shield_state[key] = state
@@ -286,10 +313,43 @@ class ScanPage(Page):
         actions = ttk.Frame(self)
         actions.pack(fill="x")
         ttk.Button(actions, text="Přesunout vybrané do karantény", command=self.quarantine_selected).pack(side="left")
+        ttk.Button(actions, text="Proč?", command=self.explain_selected).pack(side="left", padx=(6, 0))
         ttk.Button(actions, text="Otevřít umístění", command=self._open).pack(side="left", padx=6)
         ttk.Button(actions, text="Ověřit na VirusTotal", command=self._vt).pack(side="left")
         ttk.Button(actions, text="Spustit izolovaně", command=self._sandbox).pack(side="left", padx=6)
         ttk.Button(actions, text="Vyčistit seznam", command=self.clear).pack(side="right")
+        self.tree.bind("<Double-1>", lambda e: self.explain_selected())
+
+    def explain_selected(self) -> None:
+        """Vysvětlení vybraného nálezu a nabídka akcí (karanténa, VirusTotal, výjimka)."""
+        from .. import explain
+
+        sel = [i for i in self.tree.selection() if i in self._results]
+        if not sel:
+            messagebox.showinfo(APP_NAME, "Vyberte nález v seznamu.")
+            return
+        iid = sel[0]
+        r = self._results[iid]
+
+        def to_quarantine():
+            self.tree.selection_set(iid)
+            self.quarantine_selected()
+
+        def vt():
+            self.tree.selection_set(iid)
+            self._vt()
+
+        def exclude():
+            add_exclusion(self.app, r.path)
+            self._results.pop(iid, None)
+            self.tree.item(iid, values=(r.path, "Výjimka", r.description), tags=("done",))
+
+        quarantine = ("Přesunout do karantény", to_quarantine)
+        check = ("Ověřit na VirusTotal", vt)
+        trust = ("Důvěřuji – přidat do výjimek", exclude)
+        certainty = explain.explain(r.description).certainty
+        actions = [check, quarantine, trust] if certainty == explain.MAYBE else [quarantine, check, trust]
+        show_explanation(self.app, r.path, r.description, actions)
 
     def _vt(self) -> None:
         sel = [i for i in self.tree.selection() if i in self._results]
@@ -461,10 +521,41 @@ class QuarantinePage(Page):
                                      ("detail", "Detekce", 320)])
         actions = ttk.Frame(self)
         actions.pack(fill="x")
-        ttk.Button(actions, text="Obnovit", command=self._restore).pack(side="left")
+        ttk.Button(actions, text="Proč?", command=self.explain_selected).pack(side="left")
+        ttk.Button(actions, text="Obnovit", command=self._restore).pack(side="left", padx=6)
+        ttk.Button(actions, text="Obnovit a už nehlásit", command=lambda: self._restore(exclude=True)).pack(
+            side="left")
         ttk.Button(actions, text="Smazat natrvalo", command=self._delete).pack(side="left", padx=6)
         ttk.Button(actions, text="Obnovit seznam", command=self.refresh).pack(side="right")
+        self.tree.bind("<Double-1>", lambda e: self.explain_selected())
         self.refresh()
+
+    def explain_selected(self) -> None:
+        from .. import explain
+
+        sel = self.tree.selection()
+        if not sel:
+            messagebox.showinfo(APP_NAME, "Vyberte položku v seznamu.")
+            return
+        iid = sel[0]
+        _date, path, detection = self.tree.item(iid, "values")[:3]
+
+        def delete():
+            self.tree.selection_set(iid)
+            self._delete()
+
+        def restore_exclude():
+            self.tree.selection_set(iid)
+            self._restore(exclude=True)
+
+        ex = explain.explain(detection, in_quarantine=True)
+        if ex.certainty == explain.SURE:
+            actions = [("Smazat natrvalo", delete), ("Obnovit a už nehlásit", restore_exclude)]
+        else:
+            actions = [("Obnovit a už nehlásit", restore_exclude), ("Smazat natrvalo", delete)]
+        color = {explain.SURE: RED, explain.LIKELY: ORANGE}.get(ex.certainty, BLUE)
+        ActionDialog(self.app.root, ex.title, f"{path}\n\n{ex.text}", actions + [("Ponechat v karanténě", None)],
+                     color=color, recommended=0 if ex.certainty == explain.SURE else None, bell=False)
 
     def on_show(self):
         self.refresh()
@@ -475,13 +566,21 @@ class QuarantinePage(Page):
             self.tree.insert("", "end", iid=item["id"],
                              values=(item.get("date", ""), item.get("original_path", ""), item.get("detection", "")))
 
-    def _restore(self) -> None:
+    def _restore(self, exclude: bool = False) -> None:
         sel = self.tree.selection()
-        if not sel or not messagebox.askyesno(APP_NAME, "Opravdu obnovit vybrané soubory? Mohou být nebezpečné."):
+        question = ("Obnovit vybrané soubory a přidat je do výjimek? Antivir je pak už nebude kontrolovat ani "
+                    "hlásit – udělejte to jen u souborů, kterým opravdu důvěřujete." if exclude else
+                    "Opravdu obnovit vybrané soubory? Mohou být nebezpečné.")
+        if not sel or not messagebox.askyesno(APP_NAME, question):
             return
         for iid in sel:
             try:
+                # Výjimku přidat ještě před obnovením – jinak by soubor hned zachytila ochrana v reálném čase.
+                if exclude:
+                    add_exclusion(self.app, self.tree.item(iid, "values")[1])
                 dest = self.app.engine.quarantine.restore(iid)
+                if exclude and dest != self.tree.item(iid, "values")[1]:
+                    add_exclusion(self.app, dest)  # původní místo bylo obsazené – obnoveno pod jiným názvem
                 log.info("Obnoveno z karantény: %s", dest)
             except Exception as exc:
                 messagebox.showerror(APP_NAME, f"Obnovení selhalo: {exc}")
