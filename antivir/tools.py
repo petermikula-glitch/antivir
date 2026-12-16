@@ -11,7 +11,7 @@ import urllib.request
 import uuid
 from typing import Callable
 
-from . import __version__
+from . import __version__, net
 from .config import removable_drives
 
 log = logging.getLogger(__name__)
@@ -79,7 +79,7 @@ PWNED_URL = "https://api.pwnedpasswords.com/range/"
 
 def _fetch(url: str) -> str:
     req = urllib.request.Request(url, headers={"User-Agent": f"Antivir/{__version__}", "Add-Padding": "true"})
-    with urllib.request.urlopen(req, timeout=20) as resp:
+    with net.urlopen(req, timeout=20) as resp:
         return resp.read().decode("utf-8", errors="ignore")
 
 

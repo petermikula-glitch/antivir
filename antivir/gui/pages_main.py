@@ -12,7 +12,7 @@ from tkinter import filedialog, messagebox, ttk
 from .. import APP_NAME, autoruns, cleaner, processes, security_check, software_updater, winutil
 from ..config import full_scan_targets, quick_scan_targets
 from ..scanner import VERDICT_LABELS, ScanResult, ScanSummary
-from .common import CARD, FONT, GRAY, GREEN, RED, Page, make_tree
+from .common import CARD, FONT, GRAY, GREEN, RED, Page, make_tree, px
 
 log = logging.getLogger(__name__)
 
@@ -37,7 +37,7 @@ class OverviewPage(Page):
         # Stavová karta
         card = tk.Frame(self, bg=CARD, highlightthickness=1, highlightbackground="#e3e7ee")
         card.pack(fill="x")
-        self.status_canvas = tk.Canvas(card, width=86, height=86, bg=CARD, highlightthickness=0)
+        self.status_canvas = tk.Canvas(card, width=px(86), height=px(86), bg=CARD, highlightthickness=0)
         self.status_canvas.pack(side="left", padx=20, pady=16)
         txt = tk.Frame(card, bg=CARD)
         txt.pack(side="left", fill="both", expand=True, pady=16)
@@ -99,9 +99,13 @@ class OverviewPage(Page):
         color, title, sub = self.app.status()
         c = self.status_canvas
         c.delete("all")
-        c.create_oval(6, 6, 80, 80, fill=color, outline="")
-        mark = "✔" if color == GREEN else "!"
-        c.create_text(43, 44, text=mark, fill="white", font=(FONT, 30, "bold"))
+        c.create_oval(px(6), px(6), px(80), px(80), fill=color, outline="")
+        if color == GREEN:
+            c.create_line(px(26), px(44), px(38), px(56), px(60), px(31), fill="white", width=px(8),
+                          capstyle="round", joinstyle="round")
+        else:
+            c.create_line(px(43), px(22), px(43), px(48), fill="white", width=px(9), capstyle="round")
+            c.create_oval(px(38), px(57), px(48), px(67), fill="white", outline="")
         self.status_title.configure(text=title, fg=color)
         self.status_sub.configure(text=sub)
         e, s = self.app.engine, self.app.settings

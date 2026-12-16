@@ -268,3 +268,103 @@ def test_threatfox_and_urlhaus_parsers_skip_shared_hosts():
     ]
     ips, domains = parse_urlhaus_csv(uh)
     assert list(domains) == ["evil-dl.xyz"] and list(ips) == ["103.45.1.9"]
+
+
+# ------------------------------------------------------ opravy po zkoušce na Windows
+def test_net_retry_and_errors():
+    import http.client
+    import ssl
+    import urllib.error
+
+    from antivir import net
+
+    calls = []
+
+    def flaky():
+        calls.append(1)
+        if len(calls) < 3:
+            raise http.client.IncompleteRead(b"x" * 10)
+        return "ok"
+
+    assert net.retry(flaky, sleep=lambda s: None) == "ok" and len(calls) == 3
+    cert = urllib.error.URLError(ssl.SSLCertVerificationError(1, "[SSL: CERTIFICATE_VERIFY_FAILED] unable to get local"))
+    assert not net.is_transient(cert) and "certifikát" in net.describe(cert)
+    assert not net.is_transient(urllib.error.HTTPError("u", 404, "nf", {}, None))
+    assert net.is_transient(urllib.error.HTTPError("u", 503, "busy", {}, None))
+    assert net.describe(OSError(22, "Invalid argument")).startswith("OSError")
+    assert net.describe(http.client.IncompleteRead(b"")) == "spojení se přerušilo během stahování"
+
+
+def test_yara_forge_reads_in_chunks(tmp_path):
+    import io
+    import zipfile
+
+    from antivir import yara_forge
+
+    rules = b"/* Creation Date: 2026-12-13\n Number of Rules: 1 */\nrule t { condition: false }\n"
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("packages/core/yara-rules-core.yar", rules)
+    payload = buf.getvalue()
+    sizes = []
+
+    class Resp(io.BytesIO):
+        def read(self, n=-1):
+            sizes.append(n)
+            return super().read(n)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    info = yara_forge.update(opener=lambda req, timeout: Resp(payload), validate=lambda p: None)
+    assert info == {"date": "2026-12-13", "rules": 1}
+    assert all(0 < n <= 1024 * 1024 for n in sizes)
+
+
+def test_rule_files_are_not_flagged_by_yara(tmp_path):
+    from antivir.config import Settings
+    from antivir.scanner import Scanner, is_yara_rules
+    from antivir.signatures import SignatureDB
+
+    class FakeYara:
+        available = True
+        fingerprint = "x"
+
+        def match(self, data):
+            from antivir.heuristics import Finding
+
+            return [Finding("malware", "yara", "HackTool_Mimikatz")] if b"mimikatz" in data else []
+
+    text = b'rule HackTool_Mimikatz {\n strings: $a = "mimikatz"\n condition: $a\n}\n'
+    assert is_yara_rules("default.yar", text) and is_yara_rules("pravidla.txt", text)
+    assert not is_yara_rules("nastroj.exe", b"MZ...mimikatz...")
+    settings = Settings(tmp_path / "s.json")
+    sc = Scanner(settings, SignatureDB(tmp_path / "db"), FakeYara())
+    (tmp_path / "default.yar").write_bytes(text)
+    (tmp_path / "nastroj.exe").write_bytes(b"MZ mimikatz")
+    assert sc.scan_file(str(tmp_path / "default.yar")).verdict == "clean"
+    assert sc.scan_file(str(tmp_path / "nastroj.exe")).verdict == "malware"
+
+
+def test_winget_parser_handles_spaces_and_store_ids():
+    from antivir.software_updater import parse_winget_upgrade
+
+    text = (
+        "Název   ID   Verze   K dispozici   Zdroj\n" + "-" * 60 + "\n"
+        "Adobe Creative Cloud   XPDP264X2DK8NB   6.5.0.348   6.11.0.478.6   msstore\n"
+        "Python 3.14.10 (64-bit)   Python.Python.3.14   3.14.10   3.14.11   winget\n"
+        "Python Launcher   Python.Launcher   < 3.15.2   3.15.3   winget\n"
+        "Visual Studio Build Tools 2022   Microsoft.VisualStudio.2022.BuildTools   17.14.23 (November 2025)"
+        "   17.14.47   winget\n"
+        "17 upgrades available.\n"
+    )
+    ups = {u.id: u for u in parse_winget_upgrade(text)}
+    assert ups["XPDP264X2DK8NB"].name == "Adobe Creative Cloud" and ups["XPDP264X2DK8NB"].source == "msstore"
+    assert ups["Python.Python.3.14"].name == "Python 3.14.10 (64-bit)"
+    assert ups["Python.Launcher"].version == "< 3.15.2"
+    vs = ups["Microsoft.VisualStudio.2022.BuildTools"]
+    assert vs.name == "Visual Studio Build Tools 2022" and vs.version == "17.14.23 (November 2025)"
+    assert vs.available == "17.14.47"

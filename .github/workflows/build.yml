@@ -66,6 +66,7 @@ jobs:
           --collect-submodules watchdog
           --collect-submodules antivir
           --collect-submodules send2trash
+          --collect-submodules truststore
           run_antivir.py
 
       - name: Kontrola sestaveného programu

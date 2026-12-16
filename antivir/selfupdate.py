@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from . import __version__, winutil
+from . import __version__, winutil, net
 from .config import IS_WINDOWS, data_dir
 
 log = logging.getLogger(__name__)
@@ -81,7 +81,7 @@ def _request(url: str, token: str = "", accept: str = "application/vnd.github+js
     return req
 
 
-def _get_json(url: str, token: str = "", opener=urllib.request.urlopen):
+def _get_json(url: str, token: str = "", opener=net.urlopen):
     try:
         with opener(_request(url, token), timeout=30) as resp:
             return json.loads(resp.read().decode("utf-8"))
@@ -118,7 +118,7 @@ def release_from_json(data: dict) -> ReleaseInfo | None:
     )
 
 
-def latest_release(repo: str, token: str = "", prerelease: bool = False, opener=urllib.request.urlopen) -> ReleaseInfo | None:
+def latest_release(repo: str, token: str = "", prerelease: bool = False, opener=net.urlopen) -> ReleaseInfo | None:
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo or ""):
         raise UpdateError("Neplatný repozitář (očekává se vlastník/název).")
     if prerelease:
@@ -145,7 +145,7 @@ def parse_sha256_file(text: str) -> str:
 
 
 def download(info: ReleaseInfo, token: str = "", progress: Callable[[str], None] | None = None,
-             opener=urllib.request.urlopen) -> Path:
+             opener=net.urlopen) -> Path:
     """Stáhne instalátor do data_dir/updates a ověří SHA-256. Vrací cestu k souboru."""
     expected = info.asset_digest
     if not expected and info.sha_api_url:

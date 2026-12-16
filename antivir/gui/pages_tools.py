@@ -177,7 +177,7 @@ class ToolsPage(Page):
             if any(not u.id_complete for u in sel):
                 messagebox.showinfo(APP_NAME, "U některých aplikací je ID zkrácené – použijte „Aktualizovat vše“.")
                 return
-            ids = [u.id for u in sel]
+            ids = sel
         software_updater.upgrade(ids)
         self.upd_status.configure(text="Aktualizace běží v samostatném okně. Po dokončení klikněte na "
                                        "„Vyhledat aktualizace“.", foreground=GRAY)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -29,8 +30,19 @@ def winget_path() -> str | None:
     return shutil.which("winget") if IS_WINDOWS else None
 
 
+# ID balíčku: „Vydavatel.Balíček“ (s písmenem, ne číslo verze) nebo ID z Microsoft Store (např. 9NBLGGH4NNS1).
+_ID_RE = re.compile(r"^(?=[^.]*[A-Za-z])[A-Za-z0-9][\w+-]*(?:\.[\w+-]+)+…?$|^(?=.*\d)(?=.*[A-Z])[0-9A-Z]{10,16}$|^[\w.+-]+…$")
+
+
+def _is_id(token: str) -> bool:
+    return bool(_ID_RE.match(token)) and not re.match(r"^v?\d+(\.\d+)+$", token)
+
+
 def parse_winget_upgrade(text: str) -> list[AppUpdate]:
-    """Rozparsuje tabulku z `winget upgrade` (nezávisle na jazyku hlaviček)."""
+    """Rozparsuje tabulku z `winget upgrade` (nezávisle na jazyku hlaviček).
+
+    Sloupce: Název, ID, Verze, Dostupné, Zdroj. Název i verze mohou obsahovat mezery
+    („17.14.23 (November 2025)“, „< 3.15.2“), proto se ID hledá podle tvaru zprava."""
     lines = [ln.split("\r")[-1].rstrip() for ln in text.splitlines()]
     updates: list[AppUpdate] = []
     in_table = False
@@ -44,18 +56,14 @@ def parse_winget_upgrade(text: str) -> list[AppUpdate]:
         tokens = stripped.split()
         if len(tokens) < 5 or tokens[-1] not in SOURCES:
             continue
-        source = tokens[-1]
-        available = tokens[-2]
-        i = len(tokens) - 3
-        version = tokens[i]
-        if i - 1 >= 0 and tokens[i - 1] in ("<", ">"):
-            version = tokens[i - 1] + " " + version
-            i -= 1
-        if i - 1 < 1:
+        source, available = tokens[-1], tokens[-2]
+        idx = next((i for i in range(len(tokens) - 3, 0, -1) if _is_id(tokens[i])), None)
+        if idx is None:
             continue
-        app_id = tokens[i - 1]
-        name = " ".join(tokens[: i - 1])
-        updates.append(AppUpdate(name, app_id, version, available, source))
+        version = " ".join(tokens[idx + 1:-2])
+        if not version:
+            continue
+        updates.append(AppUpdate(" ".join(tokens[:idx]), tokens[idx], version, available, source))
     return updates
 
 
@@ -70,14 +78,19 @@ def list_updates(timeout: int = 180) -> list[AppUpdate]:
     return parse_winget_upgrade(proc.stdout.decode("utf-8", errors="replace"))
 
 
-def upgrade(ids: list[str] | None = None) -> subprocess.Popen | None:
+def upgrade(ids: list | None = None) -> subprocess.Popen | None:
     """Spustí aktualizaci ve viditelném okně (uživatel vidí průběh a případné dotazy UAC)."""
     exe = winget_path()
     if not exe:
         return None
     common = ["--accept-package-agreements", "--accept-source-agreements", "--silent"]
     if ids:
-        cmds = " & ".join(f'"{exe}" upgrade --id "{i}" --exact ' + " ".join(common) for i in ids)
+        parts = []
+        for item in ids:
+            pkg, src = (item.id, item.source) if isinstance(item, AppUpdate) else (item, "")
+            parts.append(f'"{exe}" upgrade --id "{pkg}" --exact ' + (f"--source {src} " if src in SOURCES else "")
+                         + " ".join(common))
+        cmds = " & ".join(parts)
     else:
         cmds = f'"{exe}" upgrade --all --include-unknown ' + " ".join(common)
     flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)

@@ -21,7 +21,50 @@ SIDEBAR_ACTIVE = "#2c3648"
 FONT = "Segoe UI" if IS_WINDOWS else "DejaVu Sans"
 
 
+_SCALE = 1.0
+
+
+def px(value: float) -> int:
+    """Převod rozměru v pixelech (navrženo pro 100 % = 96 DPI) na skutečné pixely obrazovky."""
+    return int(round(value * _SCALE))
+
+
+def init_scaling(root: tk.Misc) -> float:
+    """Zjistí měřítko zobrazení Windows (125 %, 150 %, 175 %…). Písmo se škáluje samo,
+    rozměry v pixelech (řádky tabulek, šířky sloupců, zalamování textu) je nutné přepočítat."""
+    global _SCALE
+    try:
+        _SCALE = max(1.0, min(4.0, float(root.tk.call("tk", "scaling")) / (96 / 72)))
+    except (tk.TclError, ValueError):
+        _SCALE = 1.0
+    return _SCALE
+
+
+def apply_scaling(widget: tk.Misc) -> None:
+    """Jednorázově přepočítá zalamování textu a šířky sloupců tabulek všech vytvořených prvků."""
+    if _SCALE == 1.0:
+        return
+    stack = [widget]
+    while stack:
+        w = stack.pop()
+        stack.extend(w.winfo_children())
+        try:
+            wrap = int(str(w.cget("wraplength")) or 0)
+            if wrap > 0:
+                w.configure(wraplength=px(wrap))
+        except (tk.TclError, ValueError):
+            pass
+        if isinstance(w, ttk.Treeview):
+            for cid in ("#0", *w["columns"]):
+                try:
+                    w.column(cid, width=px(int(w.column(cid, "width"))),
+                             minwidth=px(int(w.column(cid, "minwidth"))))
+                except (tk.TclError, ValueError):
+                    pass
+
+
 def setup_styles(root: tk.Tk) -> ttk.Style:
+    init_scaling(root)
     style = ttk.Style(root)
     if IS_WINDOWS and "vista" in style.theme_names():
         style.theme_use("vista")
@@ -41,7 +84,13 @@ def setup_styles(root: tk.Tk) -> ttk.Style:
     style.configure("CardSub.TLabel", font=(FONT, 9), foreground=GRAY, background=CARD)
     style.configure("Big.TButton", font=(FONT, 10), padding=(14, 8))
     style.configure("Accent.TButton", font=(FONT, 11, "bold"), padding=(20, 10))
-    style.configure("Treeview", rowheight=24, font=(FONT, 9))
+    from tkinter import font as tkfont
+
+    try:
+        line = tkfont.Font(root=root, font=(FONT, 9)).metrics("linespace")
+    except tk.TclError:
+        line = 16
+    style.configure("Treeview", rowheight=max(px(24), line + px(8)), font=(FONT, 9))
     style.configure("Treeview.Heading", font=(FONT, 9, "bold"))
     style.configure("TNotebook", background=BG)
     return style
@@ -52,7 +101,7 @@ def make_tree(parent, columns: list[tuple[str, str, int]], height: int | None = 
     frame = ttk.Frame(parent)
     frame.pack(fill="both", expand=True, pady=6)
     tree = ttk.Treeview(frame, columns=[c[0] for c in columns], show="headings",
-                        selectmode=selectmode, height=height or 10)
+                        selectmode=selectmode, height=height or 4)
     for cid, title, width in columns:
         tree.heading(cid, text=title)
         tree.column(cid, width=width, anchor="w", stretch=True)
@@ -135,7 +184,7 @@ class ActionDialog:
         head.pack(fill="x")
         tk.Label(head, text=title, bg=color, fg="white", font=(FONT, 14, "bold"),
                  anchor="w").pack(fill="x", padx=16, pady=10)
-        tk.Label(top, text=message, bg=CARD, justify="left", wraplength=520,
+        tk.Label(top, text=message, bg=CARD, justify="left", wraplength=px(520),
                  font=(FONT, 10), anchor="w").pack(fill="x", padx=16, pady=14)
         row = tk.Frame(top, bg=CARD)
         row.pack(fill="x", padx=16, pady=(0, 14))

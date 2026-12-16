@@ -15,7 +15,7 @@ import zipfile
 from pathlib import Path
 from typing import Callable, Iterator
 
-from . import __version__
+from . import __version__, net
 from .signatures import SignatureDB
 
 log = logging.getLogger(__name__)
@@ -59,21 +59,20 @@ def short_error(exc: Exception) -> str:
             return f"neplatný nebo neaktivní Auth-Key (HTTP {exc.code})"
         if exc.code == 410:
             return "zdroj byl zrušen (HTTP 410) – aktualizujte Antivir"
-        return f"HTTP {exc.code}"
-    if isinstance(exc, urllib.error.URLError):
-        reason = str(exc.reason)
-        if "403" in reason:
-            return "přístup odmítnut (403)"
-        return "server nedostupný – " + reason[:80]
-    return str(exc)[:160]
+    return net.describe(exc)
 
 
 def _download(url: str, dest: Path, auth_key: str = "", progress: ProgressFn | None = None) -> None:
+    """Stáhne soubor; při přerušeném spojení to zkusí až třikrát."""
+    net.retry(lambda: _download_once(url, dest, auth_key, progress))
+
+
+def _download_once(url: str, dest: Path, auth_key: str = "", progress: ProgressFn | None = None) -> None:
     headers = {"User-Agent": f"Antivir/{__version__}"}
     if auth_key:
         headers["Auth-Key"] = auth_key
     req = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(req, timeout=60) as resp, open(dest, "wb") as out:
+    with net.urlopen(req, timeout=60) as resp, open(dest, "wb") as out:
         total = int(resp.headers.get("Content-Length") or 0)
         done = 0
         last = 0.0

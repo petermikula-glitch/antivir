@@ -23,7 +23,7 @@ from ..netshield import NetAlert, block_ip_firewall
 from ..ransomware import RansomwareAlert, kill, resume
 from ..realtime import RealtimeEvent
 from ..tools import UsbGuard, scheduled_scan_due
-from .common import FONT, GREEN, ORANGE, RED, SIDEBAR, SIDEBAR_ACTIVE, SIDEBAR_FG, ActionDialog, setup_styles
+from .common import FONT, GREEN, ORANGE, RED, SIDEBAR, SIDEBAR_ACTIVE, SIDEBAR_FG, ActionDialog, apply_scaling, px, setup_styles
 
 log = logging.getLogger(__name__)
 
@@ -75,10 +75,11 @@ class App:
         self.usb = UsbGuard(lambda drive: self.post(self._on_new_drive, drive))
 
         root.title(f"{APP_NAME} {__version__}")
-        root.geometry("1100x720")
-        root.minsize(940, 620)
-        root.protocol("WM_DELETE_WINDOW", self.on_close)
         setup_styles(root)
+        sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+        root.geometry(f"{min(px(1100), sw - 40)}x{min(px(720), sh - 80)}")
+        root.minsize(min(px(940), sw - 40), min(px(620), sh - 80))
+        root.protocol("WM_DELETE_WINDOW", self.on_close)
         try:
             from PIL import ImageTk
 
@@ -97,7 +98,7 @@ class App:
         self._vt: VirusTotal | None = None
 
         # ---------------------------------------------------------- rozvržení
-        self.sidebar = tk.Frame(root, bg=SIDEBAR, width=220)
+        self.sidebar = tk.Frame(root, bg=SIDEBAR, width=px(220))
         self.sidebar.pack(side="left", fill="y")
         self.sidebar.pack_propagate(False)
         brand = tk.Frame(self.sidebar, bg=SIDEBAR)
@@ -142,6 +143,7 @@ class App:
             self._nav[key] = nav
         tk.Label(self.sidebar, text=f"verze {__version__}", bg=SIDEBAR, fg="#6b7280",
                  font=(FONT, 8)).pack(side="bottom", pady=10)
+        apply_scaling(self.content)
         self.current_page = ""
         self.show_page("overview")
 

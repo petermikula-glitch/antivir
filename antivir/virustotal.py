@@ -14,7 +14,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 
-from . import __version__
+from . import __version__, net
 
 API = "https://www.virustotal.com/api/v3/files/"
 GUI = "https://www.virustotal.com/gui/file/"
@@ -72,7 +72,7 @@ def parse_report(sha256: str, data: dict) -> VTResult:
 class VirusTotal:
     """Klient s hlídáním limitů. `state` je slovník {day, count} uložený v nastavení."""
 
-    def __init__(self, api_key: str, settings=None, opener=urllib.request.urlopen, clock=time.monotonic,
+    def __init__(self, api_key: str, settings=None, opener=net.urlopen, clock=time.monotonic,
                  sleeper=time.sleep):
         self.api_key = api_key.strip()
         self.settings = settings

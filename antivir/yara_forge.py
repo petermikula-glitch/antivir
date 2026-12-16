@@ -18,7 +18,7 @@ import zipfile
 from pathlib import Path
 from typing import Callable
 
-from . import __version__
+from . import __version__, net
 from .config import data_dir
 
 log = logging.getLogger(__name__)
@@ -64,16 +64,26 @@ def extract_rules(zip_bytes: bytes) -> bytes:
         return zf.read(member)
 
 
-def update(progress: Callable[[str], None] | None = None, opener=urllib.request.urlopen,
+def _fetch(opener) -> bytes:
+    req = urllib.request.Request(URL, headers={"User-Agent": f"Antivir/{__version__}"})
+    buf = io.BytesIO()
+    with opener(req, timeout=120) as resp:
+        while True:  # po částech – jedno velké čtení na Windows selhávalo (chyba 22)
+            chunk = resp.read(1024 * 1024)
+            if not chunk:
+                break
+            buf.write(chunk)
+            if buf.tell() > MAX_SIZE:
+                raise ValueError("stažený soubor je příliš velký")
+    return buf.getvalue()
+
+
+def update(progress: Callable[[str], None] | None = None, opener=net.urlopen,
            validate: Callable[[str], None] | None = None) -> dict:
     """Stáhne, ověří (kompilací) a nainstaluje pravidla. Vrací info()."""
     if progress:
         progress("Stahuji pravidla YARA Forge…")
-    req = urllib.request.Request(URL, headers={"User-Agent": f"Antivir/{__version__}"})
-    with opener(req, timeout=120) as resp:
-        data = resp.read(MAX_SIZE + 1)
-    if len(data) > MAX_SIZE:
-        raise ValueError("stažený soubor je příliš velký")
+    data = net.retry(lambda: _fetch(opener))
     rules = extract_rules(data)
     folder = forge_dir()
     fd, tmp = tempfile.mkstemp(suffix=".yar", dir=folder)

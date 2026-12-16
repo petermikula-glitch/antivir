@@ -6,6 +6,7 @@ import hashlib
 import io
 import logging
 import os
+import re
 import threading
 import time
 import zipfile
@@ -42,6 +43,19 @@ VERDICT_LABELS = {
 MAX_ARCHIVE_MEMBERS = 2000
 TRUSTED_SIGNERS = ("Microsoft Windows", "Microsoft Corporation", "Microsoft Windows Publisher",
                    "Microsoft Windows Hardware Compatibility Publisher")
+
+
+YARA_RULE_EXT = (".yar", ".yara", ".yarc", ".rule", ".rules")
+_YARA_RULE_RE = re.compile(rb"(?m)^\s*(?:(?:private|global)\s+)*rule\s+\w+[^{]*\{")
+
+
+def is_yara_rules(path: str, data: bytes) -> bool:
+    """Soubor s pravidly YARA (antivirů, včetně našich) obsahuje přesně ty řetězce, které hledá –
+    pravidla by ho označila za malware. Takové soubory YARA nekontroluje (signatury ano)."""
+    if path.lower().endswith(YARA_RULE_EXT):
+        return True
+    head = data[:65536]
+    return b"condition:" in head and bool(_YARA_RULE_RE.search(head))
 
 
 @dataclass
@@ -126,7 +140,7 @@ class Scanner:
             findings += check_name(display_path)
             findings += check_script(display_path, data)
             findings += check_autorun_inf(display_path, data)
-        if self.yara is not None and self.settings.get("use_yara"):
+        if self.yara is not None and self.settings.get("use_yara") and not is_yara_rules(display_path, data):
             findings += self.yara.match(data)
         return findings, sha
 
