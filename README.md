@@ -33,6 +33,7 @@ Jednoduchý antivirový program pro Windows s grafickým rozhraním v češtině
 | **Méně planých poplachů** | Podezření z heuristiky nebo YARA u souborů platně podepsaných Microsoftem se nehlásí. Podpisy se ověřují rychle přímo přes Windows (WinVerifyTrust, včetně katalogových podpisů). Aplikace z Microsoft Store se ověřují podle podpisu balíčku. |
 | **Rychlé opakované skeny** | Nezměněné soubory se při dalším skenu nečtou – jejich otisk se jen porovná s aktuální databází. |
 | **Heuristika** | Dvojité přípony (`faktura.pdf.exe`), skryté přípony (RTLO), podezřelé skripty PowerShell/VBS/BAT. |
+| **Podvodné přílohy SVG a HTML** | Obrázek SVG nebo stránka HTML z e-mailu, která přesměruje na falešné přihlášení, ukáže formulář na heslo, posílá údaje na Telegram nebo sama „vyrobí“ a stáhne soubor (HTML smuggling). Pozná je i s nevinnou příponou (`.txt`) a uvnitř archivů. |
 | **Microsoft Defender** | Programy nalezené souborovým štítem ověří i Defenderem (druhý názor). |
 | **Archivy a obrazy disku** | Kontroluje i soubory uvnitř archivů ZIP, 7z a RAR (RAR pomocí `tar.exe` z Windows 10/11) a obrazů disku ISO/IMG, včetně vnořených archivů. Obraz disku se zástupcem nebo skriptem označí jako podezřelý. U archivů s heslem zkontroluje aspoň názvy souborů. |
 | **Paměť procesů** | Při kontrole procesů prohledá pravidly YARA i paměť nepodepsaných programů – najde malware, který běží jen v paměti. |
@@ -78,7 +79,9 @@ za zbytečné až rizikové.
 | **Aktualizace aplikací** | Najde zastaralé programy a aktualizuje je přes Správce balíčků Windows (winget); volitelně jednou týdně automaticky na pozadí. |
 | **Skartovač souborů** | Bezpečné smazání: přepsání náhodnými daty před smazáním. |
 | **Kontrola hesla** | Zjistí, jestli heslo uniklo (Have I Been Pwned). Heslo z počítače neodchází – posílá se jen 5 znaků jeho otisku. |
-| **Plánované skenování** | Denně nebo týdně v nastavený čas. |
+| **Plánované skenování** | Denně nebo týdně v nastavený čas. **Šetrný režim** počká s plánovaným skenem, až bude notebook na nabíječce a počítač se nebude používat; údržba a aktualizace aplikací na baterii neběží. |
+| **Zpevnění proti ClickFix** | Skripty `.hta`, `.js`, `.vbs` a `.wsf` se po dvojkliku jen otevřou v Poznámkovém bloku (kontrola zabezpečení to umí jedním kliknutím) a volitelně lze vypnout okno Spustit (Win+R). Jen pro váš účet, bez práv správce, jde vrátit. |
+| **Historie událostí** | Ochrana → Události: filtr hrozby/upozornění/informace, období, hledání a export do CSV (Excel). Graf zachycených hrozeb za 30 dní a skóre zabezpečení jsou i na Přehledu. |
 | **Režim nerušit** | Při hrách, filmech a prezentacích na celou obrazovku nezobrazuje běžná oznámení. |
 | **Oznámení Windows** | Nativní oznámení s tlačítky (Do karantény, Ukončit program, Nainstalovat…). |
 | **Tmavý vzhled** | Podle nastavení Windows, nebo ručně v Nastavení. |
@@ -166,6 +169,8 @@ Antivir (i Defender) by ho měl okamžitě zachytit.
 - Kontrola domácí sítě jen zkouší připojení na běžné porty; nehledá zranitelnosti firmwaru.
   Používejte ji jen ve vlastní síti.
 - Bezplatný klíč VirusTotal je jen pro osobní nekomerční použití (4 dotazy za minutu, 500 denně).
+- Kontrola příloh SVG a HTML hledá typické triky; nově vymyšlený podvod nemusí poznat, a výjimečně
+  může označit i neškodnou stránku (soubor se pak jen nahlásí, nepřesune).
 - Heuristika může výjimečně označit i neškodný skript jako „podezřelý“ – takové soubory se
   automaticky do karantény nepřesouvají, rozhodnete sami.
 
@@ -235,6 +240,9 @@ antivir/
   drivers.py      seznam zneužitelných ovladačů (LOLDrivers) a kontrola nainstalovaných
   authenticode.py rychlé ověření podpisu přes WinVerifyTrust (ctypes)
   explain.py      srozumitelné vysvětlení nálezu („Proč?“)
+  phishing.py     podvodné přílohy SVG a HTML (přesměrování, formuláře, HTML smuggling)
+  hardening.py    zpevnění proti ClickFix (skripty v Poznámkovém bloku, okno Spustit)
+  power.py        šetrný režim (baterie, nečinnost počítače)
   motw.py         značka „Mark of the Web“ u stažených souborů
   toast.py        nativní oznámení Windows s tlačítky (adresa antivir:)
   diagnostics.py  diagnostický balíček bez hesel a klíčů

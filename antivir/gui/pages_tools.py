@@ -417,6 +417,7 @@ class SettingsPage(Page):
 
         nb = ttk.Notebook(self)
         nb.pack(fill="both", expand=True, pady=(8, 0))
+        self.nb = nb
         left = ttk.Frame(nb, padding=14)
         nb.add(left, text="Detekce")
         right = ttk.Frame(nb, padding=14)
@@ -472,6 +473,11 @@ class SettingsPage(Page):
         ttk.Button(row, text="Uložit", command=self._save_schedule).pack(side="left")
         ttk.Label(right, text="Spustí rychlý sken. Počítač musí být zapnutý a Antivir spuštěný.",
                   style="Sub.TLabel", wraplength=760).pack(anchor="w")
+        check(right, "power_saver", "Šetrný režim: na baterii a při práci odložit náročné úlohy")
+        ttk.Label(right, style="Sub.TLabel", wraplength=760, text=(
+            "Plánovaný sken počká, až notebook připojíte k nabíječce (nejdéle den) a až se počítač 3 minuty "
+            "nepoužívá (nejdéle 2 hodiny). Automatická údržba a aktualizace aplikací na baterii neběží. "
+            "Ochrana v reálném čase běží vždy.")).pack(anchor="w")
 
         ttk.Label(right, text="VirusTotal", font=(FONT, 11, "bold")).pack(anchor="w", pady=(16, 4))
         row = ttk.Frame(right)
@@ -520,6 +526,22 @@ class SettingsPage(Page):
         ttk.Label(adv, style="Sub.TLabel", wraplength=760, text=(
             "Ochrana hesel a příkazy z okna Spustit jsou součástí štítu chování, příkazy ve schránce ochrany "
             "schránky a rozšíření hlídače systému – ty musí být zapnuté.")).pack(anchor="w", pady=(2, 0))
+        if winutil.IS_WINDOWS:
+            from .. import hardening
+
+            ttk.Label(adv, text="Zpevnění Windows proti podvodům", font=(FONT, 11, "bold")).pack(
+                anchor="w", pady=(16, 4))
+            self.scripts_var = tk.BooleanVar(value=hardening.scripts_protected() is True)
+            ttk.Checkbutton(adv, text="Skripty (.hta, .js, .vbs, .wsf) po dvojkliku jen otevřít v Poznámkovém "
+                            "bloku, nespouštět", variable=self.scripts_var,
+                            command=self._toggle_scripts).pack(anchor="w", pady=2)
+            self.norun_var = tk.BooleanVar(value=hardening.run_dialog_disabled())
+            ttk.Checkbutton(adv, text="Vypnout okno Spustit (Win+R)", variable=self.norun_var,
+                            command=self._toggle_norun).pack(anchor="w", pady=2)
+            ttk.Label(adv, style="Sub.TLabel", wraplength=760, text=(
+                "Podvod ClickFix („ověřte, že nejste robot“, falešná aktualizace Windows) navádí stisknout Win+R a "
+                "vložit příkaz. Bez okna Spustit to nejde; programy dál spustíte z nabídky Start. Změny platí jen "
+                "pro váš účet a jdou kdykoli vrátit.")).pack(anchor="w", pady=(2, 0))
         ttk.Label(adv, text="Samooprava", font=(FONT, 11, "bold")).pack(anchor="w", pady=(16, 4))
         check(adv, "self_protect", "Znovu spustit Antivir, když ho něco ukončí (naplánovaná úloha každých 5 minut)",
               lambda on: app.run_bg(lambda: selfprotect.ensure_task(on), lambda _r: None,
@@ -630,6 +652,31 @@ class SettingsPage(Page):
             self.app.update_all()
         else:
             self.app.run_bg(self.app.engine.reload_rules, lambda _: self.app.pages["update"].refresh())
+
+    def _toggle_scripts(self) -> None:
+        from .. import hardening
+
+        on = self.scripts_var.get()
+        try:
+            hardening.protect_scripts() if on else hardening.unprotect_scripts()
+        except OSError as exc:
+            messagebox.showerror(APP_NAME, f"Nastavení se nepodařilo změnit: {exc}")
+        self.scripts_var.set(hardening.scripts_protected() is True)
+
+    def _toggle_norun(self) -> None:
+        from .. import hardening
+
+        on = self.norun_var.get()
+        if on and not messagebox.askyesno(APP_NAME, (
+                "Vypnout okno Spustit (Win+R)?\n\nKlávesová zkratka Win+R a položka Spustit v nabídce "
+                "pravého tlačítka na Start přestanou fungovat. Vrátit to můžete tady v Nastavení.")):
+            self.norun_var.set(False)
+            return
+        try:
+            hardening.set_run_dialog_disabled(on)
+        except OSError as exc:
+            messagebox.showerror(APP_NAME, f"Nastavení se nepodařilo změnit: {exc}")
+        self.norun_var.set(hardening.run_dialog_disabled())
 
     def _toggle_autostart(self) -> None:
         try:
