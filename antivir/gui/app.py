@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 import os
 import queue
-import sys
 import threading
 import time
 import tkinter as tk
@@ -198,9 +197,9 @@ class App:
                 except tk.TclError:
                     if self._closing:
                         return
-                except Exception as exc:
-                    if sys.stderr:
-                        print(f"Chyba v GUI: {exc!r}", file=sys.stderr)
+                except Exception:
+                    if fn != self.on_log_line:  # chyba výpisu protokolu by se jinak zacyklila
+                        log.exception("Chyba v GUI (%s)", getattr(fn, "__qualname__", fn))
         except queue.Empty:
             pass
         self.root.after(100, self._poll)

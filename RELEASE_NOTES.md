@@ -1,3 +1,20 @@
+## Antivir 1.7.1
+
+Opravná verze po kompletní revizi 1.7.0.
+
+**Opravy**
+- **Výjimky** z Nastavení teď platí i pro ochranu v reálném čase (dřív ji respektovalo jen ruční skenování, takže soubor ve výjimce mohl skončit v karanténě).
+- **Ochrana v reálném čase** už nepřestane fungovat po neočekávané chybě u jednoho souboru. Kdyby se přesto zastavila, samooprava to pozná a spustí ji znovu (dřív stav ukazoval „zapnuto“).
+- Hlídač systému a USB štít po chybě běží dál; ochrana proti ransomwaru správně hlásí, když přestane běžet.
+- **Ransomware**: kopírování naskenovaných dokumentů TIFF, souborů Photoshopu (PSD) a výkresů AutoCADu (DWG) už nevyvolá planý poplach.
+- Po ukončení škodlivého programu se jeho soubor spolehlivě přesune do karantény (Antivir počká, až program skončí).
+- Tlačítko akce v poplachu a ve stejném oznámení Windows se provede jen jednou.
+- Jeden poškozený soubor už neukončí celé skenování, velký archiv RAR nezdrží kontrolu déle než 2 minuty.
+- Ověření podpisu funguje i u souborů s hranatými závorkami v názvu.
+- Chyby okna programu se zapisují do protokolu (snazší hledání problémů).
+
+Instalace: stáhněte `Antivir-Setup-1.7.1.exe` níže. Nainstalované verze od 1.2.0 se aktualizují samy.
+
 ## Antivir 1.7.0
 
 Zaměřeno na to, čím se počítače s Windows v roce 2026 napadají nejčastěji: podvod ClickFix a zloději hesel.

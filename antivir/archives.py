@@ -13,6 +13,7 @@ import logging
 import os
 import shutil
 import subprocess
+import time
 import zipfile
 from dataclasses import dataclass
 from typing import Iterator
@@ -25,6 +26,7 @@ ZIP, SEVENZIP, ISO, RAR = "zip", "7z", "iso", "rar"
 KIND_NAMES = {ZIP: "ZIP", SEVENZIP: "7z", ISO: "obraz disku", RAR: "RAR"}
 MAX_MEMBERS = 2000
 MAX_TOTAL = 400 * 1024 * 1024  # celkem rozbaleno z jednoho archivu
+RAR_DEADLINE = 120  # s – RAR se čte souborem po souboru (každý zvlášť přes tar), u velkých archivů to trvá
 
 
 @dataclass
@@ -179,7 +181,11 @@ def read_with_tar(tar: str, path: str, max_member: int, timeout: int = 60) -> It
     if listing.returncode != 0:
         return
     names = [n for n in listing.stdout.decode("utf-8", "replace").splitlines() if n and not n.endswith("/")]
+    deadline = time.monotonic() + RAR_DEADLINE
     for name in names[:MAX_MEMBERS]:
+        if time.monotonic() > deadline:
+            log.info("Archiv %s: čtení přerušeno po %d s (zbytek obsahu nezkontrolován)", path, RAR_DEADLINE)
+            return
         if any(c in name for c in "*?[") or name.startswith("-"):
             yield Member(name, None)  # tar by název bral jako vzor
             continue

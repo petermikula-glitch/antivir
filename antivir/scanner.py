@@ -265,7 +265,11 @@ class Scanner:
                 sha = None
             if sha and not self.sigdb.lookup(sha):
                 return path, None
-        result = self.scan_file(path, use_defender=use_defender)
+        try:
+            result = self.scan_file(path, use_defender=use_defender)
+        except Exception as exc:  # neočekávaná chyba knihovny u jednoho souboru nesmí ukončit celý sken
+            log.exception("Kontrola %s selhala", path)
+            return path, ScanResult(path, ERROR, error=f"chyba kontroly: {exc}")
         if cache is not None and st is not None and result.verdict == CLEAN and result.sha256:
             cache.mark_clean(path, st, generation, result.sha256)
         return path, result

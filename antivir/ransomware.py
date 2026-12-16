@@ -49,15 +49,18 @@ CANARY_CONTENT = (
 
 # Typy souborů, které běžně obsahují čitelná (nízkoentropická) data.
 LOW_ENTROPY_EXT = {
-    ".txt", ".csv", ".doc", ".xls", ".ppt", ".rtf", ".bmp", ".tif", ".tiff", ".wav",
-    ".psd", ".sql", ".xml", ".json", ".html", ".htm", ".md", ".log", ".ini", ".svg",
-    ".dwg", ".dxf", ".eml", ".vcf", ".tex", ".py", ".js", ".css", ".c", ".cpp", ".java",
+    ".txt", ".csv", ".doc", ".xls", ".ppt", ".rtf", ".bmp", ".wav",
+    ".sql", ".xml", ".json", ".html", ".htm", ".md", ".log", ".ini", ".svg",
+    ".dxf", ".eml", ".vcf", ".tex", ".py", ".js", ".css", ".c", ".cpp", ".java",
 }
+# Pozor: TIFF, PSD a DWG sem nepatří – bývají komprimované (sken do TIFF s JPEG, výkresy AutoCADu)
+# a jejich vysoká entropie by při kopírování složky vyvolala planý poplach.
+
 # Přípony, na které se dokumenty běžně přejmenovávají (nejde o šifrování).
 KNOWN_EXT = LOW_ENTROPY_EXT | {
     ".docx", ".xlsx", ".pptx", ".pdf", ".odt", ".ods", ".odp", ".jpg", ".jpeg", ".png",
     ".gif", ".heic", ".webp", ".raw", ".cr2", ".nef", ".mp3", ".mp4", ".mov", ".avi",
-    ".mkv", ".flac", ".zip", ".rar", ".7z", ".tmp", ".bak", ".old", ".part", ".crdownload",
+    ".mkv", ".flac", ".tif", ".tiff", ".psd", ".dwg", ".zip", ".rar", ".7z", ".tmp", ".bak", ".old", ".part", ".crdownload",
     ".lnk", ".url", ".ini", ".db", ".exe", ".msi", ".iso", ".pst", ".ost", ".one", ".m4a",
     ".wma", ".wmv", ".epub", ".mobi", ".odg", ".xlsm", ".docm", ".pptm", "",
 }
@@ -216,12 +219,19 @@ def resume(pid: int) -> bool:
         return False
 
 
-def kill(pid: int) -> bool:
+def kill(pid: int, wait: float = 3.0) -> bool:
+    """Ukončí proces a krátce počká, než skončí – jinak by jeho soubor byl ještě zamčený
+    a nešel by hned přesunout do karantény."""
     try:
-        psutil.Process(pid).kill()
-        return True
+        proc = psutil.Process(pid)
+        proc.kill()
     except Exception:
         return False
+    try:
+        proc.wait(timeout=wait)
+    except Exception:
+        pass
+    return True
 
 
 class _Handler(FileSystemEventHandler):
@@ -265,7 +275,7 @@ class RansomwareGuard:
 
     @property
     def running(self) -> bool:
-        return self._observer is not None
+        return self._observer is not None and self._observer.is_alive()
 
     # ------------------------------------------------------------ návnady
     def deploy_canaries(self, folders: list[str]) -> int:
@@ -275,7 +285,7 @@ class RansomwareGuard:
             for name in CANARY_NAMES:
                 path = os.path.join(folder, name)
                 try:
-                    if not os.path.exists(path) or open(path, "rb").read() != CANARY_CONTENT:
+                    if not os.path.exists(path) or _read(path) != CANARY_CONTENT:
                         if IS_WINDOWS and os.path.exists(path):
                             _set_attrs(path, 0x80)  # odebrat skrytí, aby šlo přepsat
                         with open(path, "wb") as fh:
@@ -397,6 +407,11 @@ class RansomwareGuard:
         self._observer = None
         self.folders = []
         log.info("Ochrana proti ransomwaru vypnuta")
+
+
+def _read(path: str) -> bytes:
+    with open(path, "rb") as fh:
+        return fh.read()
 
 
 def _set_attrs(path: str, attrs: int) -> None:

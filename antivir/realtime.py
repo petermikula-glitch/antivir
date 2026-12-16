@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from . import motw
-from .config import IS_WINDOWS, Settings
+from .config import IS_WINDOWS, Settings, quarantine_dir
 from .quarantine import Quarantine
 from .scanner import Scanner, ScanResult
 
@@ -95,7 +95,10 @@ class RealtimeProtector:
 
     @property
     def running(self) -> bool:
-        return self._observer is not None
+        """Sledování běží – pozorovatel složek i vlákno, které soubory kontroluje (spadlé vlákno
+        znamená vypnutou ochranu, i když pozorovatel ještě žije – samooprava štít pak spustí znovu)."""
+        obs, worker = self._observer, self._worker
+        return obs is not None and obs.is_alive() and worker is not None and worker.is_alive()
 
     def start(self, folders: list[str] | None = None) -> list[str]:
         """Spustí sledování; vrací seznam skutečně sledovaných složek."""
@@ -142,6 +145,11 @@ class RealtimeProtector:
             self._pending.clear()
         log.info("Ochrana v reálném čase vypnuta")
 
+    def excluded(self, path: str) -> bool:
+        """Soubor je ve výjimkách z Nastavení (nebo v karanténě) – ochrana v reálném čase ho nekontroluje."""
+        exclusions = list(self.settings.get("exclusions") or []) + [str(quarantine_dir())]
+        return self.scanner._excluded(path, exclusions)
+
     def enqueue(self, path: str) -> None:
         if path.lower().endswith(PARTIAL_EXT):
             return
@@ -171,13 +179,18 @@ class RealtimeProtector:
                         self._pending[path] = now
                     continue
                 sizes.pop(path, None)
-                self._check(path)
+                try:
+                    self._check(path)
+                except Exception:  # chyba jednoho souboru nesmí vypnout celou ochranu
+                    log.exception("Ochrana v reálném čase: kontrola %s selhala", path)
 
     def check_now(self, path: str) -> RealtimeEvent | None:
         """Okamžitá kontrola souboru (používá se i v testech)."""
         return self._check(path)
 
     def _check(self, path: str) -> RealtimeEvent | None:
+        if self.excluded(path):
+            return None
         origin = motw.read(path) if self.settings.get("motw_check") and motw.is_risky(path) else None
         downloaded = origin is not None and origin.from_internet
         # Programy z internetu vždy ověří i Defender, i když je to pro ostatní soubory vypnuté.
