@@ -291,6 +291,7 @@ class ActionDialog:
                  buttons: list[tuple[str, Callable[[], None] | None]], color: str = RED):
         top = tk.Toplevel(root)
         self.top = top
+        self._handled = False
         top.title(title)
         top.configure(bg=CARD)
         dark_title_bar(top)
@@ -320,6 +321,11 @@ class ActionDialog:
             pass
 
     def _click(self, cb):
+        # Stejnou akci nabízí i oznámení Windows – provést jen jednou (druhé kliknutí by např. znovu
+        # přesouvalo do karantény už odstraněný soubor).
+        if self._handled:
+            return
+        self._handled = True
         try:
             self.top.destroy()
         except tk.TclError:

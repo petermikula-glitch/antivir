@@ -179,4 +179,7 @@ class UsbGuard:
 
     def _run(self) -> None:
         while not self._stop.wait(self.interval):
-            self.poll()
+            try:
+                self.poll()
+            except Exception:  # např. chyba při zjišťování disků – štít musí běžet dál
+                log.exception("USB štít: chyba kontroly disků")

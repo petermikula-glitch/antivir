@@ -242,7 +242,7 @@ def get_signatures(paths: list[str]) -> dict[str, tuple[str, str]]:
         chunk = paths[i:i + 300]
         arr = ",".join(ps_quote(p) for p in chunk)
         data = powershell_json(
-            f"@(Get-AuthenticodeSignature -FilePath @({arr}) -ErrorAction SilentlyContinue | ForEach-Object {{ "
+            f"@(Get-AuthenticodeSignature -LiteralPath @({arr}) -ErrorAction SilentlyContinue | ForEach-Object {{ "
             "[pscustomobject]@{p=$_.Path; s=[string]$_.Status; "
             "n=$(if ($_.SignerCertificate) { $_.SignerCertificate.GetNameInfo('SimpleName', $false) } else { '' })} }) "
             "| ConvertTo-Json -Compress",

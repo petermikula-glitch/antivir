@@ -37,6 +37,7 @@ EXT_INTERVAL = 300.0  # rozšíření prohlížečů
 TASK_INTERVAL = 600.0
 SERVICE_INTERVAL = 120.0  # změna programu u existující služby (bez oznámení registru)
 POLL_INTERVAL = 5.0
+ERROR_PAUSE = 5.0  # s – po neočekávané chybě kontroly
 
 
 @dataclass
@@ -365,56 +366,69 @@ class SystemGuard:
 
     def _loop(self) -> None:
         self.known = self._load()
-        self._emit(self.check_all())  # změny z doby, kdy Antivir neběžel
-        watcher = None
+        try:
+            self._emit(self.check_all())  # změny z doby, kdy Antivir neběžel
+        except Exception:
+            log.exception("Hlídač systému: úvodní kontrola selhala")
+        self._watcher = None
         try:
             from .winutil import RegistryWatcher
 
-            watcher = RegistryWatcher(WATCH_KEYS)
+            self._watcher = RegistryWatcher(WATCH_KEYS)
         except Exception as exc:
             log.info("Hlídač systému: oznámení registru nejsou k dispozici (%s), kontroluji každých %g s",
                      exc, POLL_INTERVAL)
-        last_poll = last_tasks = last_services = last_ext = time.monotonic()
-        marks = (self.src["hosts_mtime"](), self.src["startup_mtime"]())
+        now = time.monotonic()
+        self._last = {"poll": now, "tasks": now, "services": now, "ext": now}
+        self._marks = (self.src["hosts_mtime"](), self.src["startup_mtime"]())
         try:
             while not self._stop.is_set():
-                changed = False
-                if watcher is not None:
-                    try:
-                        changed = watcher.wait(1.0)
-                    except OSError:
-                        watcher.close()
-                        watcher = None
-                elif self._stop.wait(1.0):
-                    break
-                now = time.monotonic()
-                if changed:
-                    self._stop.wait(1.0)  # instalátory zapisují víc hodnot najednou
-                    self._emit(self.check_items("autoruns") + self.check_items("services") + self.check_network()
-                               + self.check_runmru())
-                if now - last_poll >= POLL_INTERVAL:
-                    last_poll = now
-                    new_marks = (self.src["hosts_mtime"](), self.src["startup_mtime"]())
-                    if new_marks[0] != marks[0]:
-                        self._emit(self.check_hosts())
-                    if new_marks[1] != marks[1]:
-                        self._emit(self.check_items("autoruns"))
-                    if watcher is None:
-                        self._emit(self.check_items("autoruns") + self.check_items("services")
-                                   + self.check_network())
-                    marks = new_marks
-                if now - last_ext >= EXT_INTERVAL:
-                    last_ext = now
-                    self._emit(self.check_extensions())
-                if now - last_services >= SERVICE_INTERVAL:
-                    last_services = now
-                    self._emit(self.check_items("services"))
-                if now - last_tasks >= TASK_INTERVAL:
-                    last_tasks = now
-                    self._emit(self.check_items("tasks"))
+                try:
+                    self._round()
+                except Exception:  # jedna chyba (registr, soubor) nesmí hlídač vypnout
+                    log.exception("Hlídač systému: chyba kontroly")
+                    self._stop.wait(ERROR_PAUSE)
         finally:
-            if watcher is not None:
-                watcher.close()
+            if self._watcher is not None:
+                self._watcher.close()
+                self._watcher = None
+
+    def _round(self) -> None:
+        """Jedno kolo hlídání (zhruba sekunda)."""
+        changed = False
+        if self._watcher is not None:
+            try:
+                changed = self._watcher.wait(1.0)
+            except OSError:
+                self._watcher.close()
+                self._watcher = None
+        elif self._stop.wait(1.0):
+            return
+        now = time.monotonic()
+        last = self._last
+        if changed:
+            self._stop.wait(1.0)  # instalátory zapisují víc hodnot najednou
+            self._emit(self.check_items("autoruns") + self.check_items("services") + self.check_network()
+                       + self.check_runmru())
+        if now - last["poll"] >= POLL_INTERVAL:
+            last["poll"] = now
+            new_marks = (self.src["hosts_mtime"](), self.src["startup_mtime"]())
+            if new_marks[0] != self._marks[0]:
+                self._emit(self.check_hosts())
+            if new_marks[1] != self._marks[1]:
+                self._emit(self.check_items("autoruns"))
+            if self._watcher is None:
+                self._emit(self.check_items("autoruns") + self.check_items("services") + self.check_network())
+            self._marks = new_marks
+        if now - last["ext"] >= EXT_INTERVAL:
+            last["ext"] = now
+            self._emit(self.check_extensions())
+        if now - last["services"] >= SERVICE_INTERVAL:
+            last["services"] = now
+            self._emit(self.check_items("services"))
+        if now - last["tasks"] >= TASK_INTERVAL:
+            last["tasks"] = now
+            self._emit(self.check_items("tasks"))
 
 
 def snapshot_extensions() -> dict[str, dict]:
