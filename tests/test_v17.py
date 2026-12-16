@@ -471,8 +471,9 @@ def test_new_defaults():
     assert DEFAULTS["credential_trusted"] == []
 
 
-def test_open_extensions_page_off_windows():
+def test_open_extensions_page():
     from antivir import hijack
 
-    assert hijack.open_extensions_page("Google Chrome", "abc") is False
+    assert hijack.open_extensions_page("Neznámý prohlížeč") is False
     assert "chrome://extensions/" in hijack.EXTENSION_PAGES["Google Chrome"]
+    assert set(hijack.EXTENSION_PAGES) >= set(hijack.CHROMIUM_BROWSERS) | {"Firefox"}
