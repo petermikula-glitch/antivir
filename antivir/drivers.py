@@ -192,5 +192,4 @@ def disable_script(service: str) -> str:
     from .winutil import ps_quote
 
     name = ps_quote(service)
-    return (f"sc.exe config {name} start= disabled | Out-Null; sc.exe stop {name} | Out-Null; "
-            f"exit 0")
+    return f"sc.exe config {name} start= disabled | Out-Null; sc.exe stop {name} | Out-Null"

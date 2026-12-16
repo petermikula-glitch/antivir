@@ -128,6 +128,9 @@ def run_powershell(script: str, timeout: int = 60) -> tuple[int, str]:
     tmp.mkdir(parents=True, exist_ok=True)
     path = tmp / f"ps_{uuid.uuid4().hex}.ps1"
     path.write_text(full, encoding="utf-8-sig")
+    # PSModulePath zděděný z PowerShellu 7 (Antivir spuštěný z terminálu pwsh) by Windows PowerShellu
+    # podstrčil nekompatibilní moduly – např. Get-AuthenticodeSignature by se pak vůbec nenačetl.
+    env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
     try:
         proc = subprocess.run(
             ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(path)],
@@ -135,6 +138,7 @@ def run_powershell(script: str, timeout: int = 60) -> tuple[int, str]:
             capture_output=True,
             timeout=timeout,
             creationflags=NO_WINDOW,
+            env=env,
         )
     except (OSError, subprocess.TimeoutExpired):
         return 1, ""

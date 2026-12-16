@@ -763,6 +763,14 @@ class App:
                     if not ok:
                         messagebox.showerror(APP_NAME, "Automatické spuštění se nepodařilo vypnout.")
                 buttons.append(("Vypnout a dát do karantény" if threat else "Vypnout spouštění", disable))
+            elif a.kind == "service" and threat and a.data.get("key"):
+                from .. import drivers
+
+                def disable_service():
+                    self.run_bg(lambda: winutil.run_elevated_powershell(drivers.disable_script(a.data["key"])),
+                                lambda ok: log.warning("Služba/ovladač %s %s", a.data["key"],
+                                                       "zakázán" if ok else "nezakázán (zrušeno nebo selhalo)"))
+                buttons.append(("Zakázat (vyžaduje správce)", disable_service))
             elif a.kind == "service":
                 buttons.append(("Otevřít Služby", lambda: winutil.open_file("services.msc")))
             if a.path and os.path.isfile(a.path) and not threat:
@@ -1125,6 +1133,7 @@ class App:
             "Signatur v databázi": self.engine.sigdb.count(),
             "Poslední aktualizace": self.engine.sigdb.get_meta("last_update") or "nikdy",
             "Síťový štít": f"{len(bl.ips)} IP, {len(bl.domains)} domén (aktualizováno {bl.updated or 'nikdy'})",
+            "Zneužitelné ovladače": f"{len(self.engine.drivers)} otisků",
             "YARA": (f"{len(self.engine.yara.rule_files)} souborů pravidel" if self.engine.yara.available
                      else f"nedostupné ({self.engine.yara.error})"),
         }
@@ -1333,6 +1342,12 @@ class App:
                 errors += [f"{k}: {m}" for k, m in self.engine.blocklist.errors]
             except Exception as exc:
                 errors.append(f"síťové seznamy: {short_error(exc)}")
+            if full or self.engine.drivers.due():
+                try:
+                    n = self.engine.drivers.update(progress)
+                    messages.append(f"{n} otisků zneužívaných ovladačů")
+                except Exception as exc:
+                    errors.append(f"seznam ovladačů: {short_error(exc)}")
             s = self.settings
             if s.get("yara_forge_enabled") and (full or not silent or yara_forge.due(s.get("last_forge_update"))):
                 try:

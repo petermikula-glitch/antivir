@@ -30,7 +30,7 @@ def _system_files():
 
 @win
 def test_native_matches_powershell(tmp_path):
-    from antivir import authenticode, winutil
+    from antivir import winutil
 
     unsigned = tmp_path / "nepodepsany.exe"
     unsigned.write_bytes(b"MZ" + b"\0" * 4096)
@@ -91,14 +91,98 @@ def test_native_is_fast():
     assert time.monotonic() - start < 5
 
 
-@win
-def test_zz_diag_powershell():  # DOČASNÉ – diagnostika PowerShellu na CI
-    from antivir import winutil
+# ------------------------------------------------- zneužitelné ovladače
+SAMPLE = [
+    {"Id": "1", "Category": "vulnerable driver", "Tags": ["RTCore64.sys"],
+     "KnownVulnerableSamples": [{"Filename": "RTCore64.sys", "SHA256": "A" * 64, "MD5": "b" * 32,
+                                 "Authentihash": {"SHA256": "c" * 64, "MD5": "d" * 32}}]},
+    {"Id": "2", "Category": "malicious", "Tags": ["zlo.sys"],
+     "KnownVulnerableSamples": [{"OriginalFilename": "zlo.sys", "SHA256": "e" * 64},
+                                {"Filename": "", "SHA256": "neplatny"}]},
+    {"Id": "3", "Category": "vulnerable driver", "KnownVulnerableSamples": None},
+]
 
-    f = _system_files()[0]
-    out = []
-    for param in ("FilePath", "LiteralPath"):
-        rc, text = winutil.run_powershell(
-            f"Get-AuthenticodeSignature -{param} @('{f}') | ForEach-Object {{ $_.Path + '|' + [string]$_.Status }}")
-        out.append(f"{param}: rc={rc} out={text.strip()[:300]!r}")
-    assert False, " ;; ".join(out)
+
+def test_parse_loldrivers():
+    from antivir import drivers
+
+    h = drivers.parse(SAMPLE)
+    assert h["a" * 64] == ["vulnerable", "RTCore64.sys"]
+    assert h["c" * 64] == ["vulnerable", "RTCore64.sys"]  # i otisk Authenticode
+    assert h["e" * 64] == ["malicious", "zlo.sys"]
+    assert len(h) == 3
+    assert drivers.parse({"drivers": SAMPLE}) == h
+    assert drivers.parse("nesmysl") == {}
+
+
+def test_driver_list_update_and_lookup(tmp_path):
+    import io
+    import json
+
+    from antivir import drivers
+
+    big = SAMPLE + [{"Category": "vulnerable driver",
+                     "KnownVulnerableSamples": [{"Filename": f"d{i}.sys", "SHA256": f"{i:064x}"}]}
+                    for i in range(200)]
+
+    class Resp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    dl = drivers.DriverList(tmp_path / "d.json")
+    assert dl.due() and len(dl) == 0
+    n = dl.update(opener=lambda req, timeout=0: Resp(json.dumps(big).encode()))
+    assert n == 203 and not dl.due()
+    again = drivers.DriverList(tmp_path / "d.json")
+    assert again.lookup("A" * 64) == ("vulnerable", "RTCore64.sys")
+    with pytest.raises(ValueError):  # podezřele malý seznam se nepoužije
+        dl.update(opener=lambda req, timeout=0: Resp(json.dumps(SAMPLE).encode()))
+    assert len(dl) == 203
+
+
+def test_scanner_flags_vulnerable_driver_even_if_signed(tmp_path, monkeypatch):
+    import hashlib
+
+    monkeypatch.setenv("ANTIVIR_HOME", str(tmp_path / "home"))
+    from antivir import drivers
+    from antivir.config import Settings
+    from antivir.engine import Engine
+
+    data = b"MZ" + b"ovladac" * 100
+    f = tmp_path / "RTCore64.sys"
+    f.write_bytes(data)
+    eng = Engine(Settings(tmp_path / "home" / "settings.json"))
+    eng.drivers.hashes = {hashlib.sha256(data).hexdigest(): ["vulnerable", "RTCore64.sys"]}
+    eng.scanner._signature_checker = lambda paths: {
+        __import__("os").path.normcase(str(f)): ("Valid", "Microsoft Windows Hardware Compatibility Publisher")}
+    eng.settings.set("trust_microsoft_signed", True)
+    r = eng.scanner.scan_file(str(f))
+    assert r.verdict == "suspicious" and "Zranitelný ovladač" in r.description
+    eng.drivers.hashes = {hashlib.sha256(data).hexdigest(): ["malicious", "zlo.sys"]}
+    assert eng.scanner.scan_file(str(f)).verdict == "malware"
+    assert isinstance(eng.drivers, drivers.DriverList)
+
+
+def test_check_installed_and_security_check(tmp_path):
+    import hashlib
+
+    from antivir import drivers, security_check
+
+    good, bad = tmp_path / "ok.sys", tmp_path / "rt.sys"
+    good.write_bytes(b"dobry")
+    bad.write_bytes(b"zranitelny")
+    dl = drivers.DriverList(tmp_path / "d.json")
+    dl.hashes = {hashlib.sha256(b"zranitelny").hexdigest(): ["vulnerable", "RTCore64.sys"]}
+    hits = drivers.check_installed(dl, {"OkSvc": str(good), "RTCore64": str(bad)})
+    assert [(h.service, h.name) for h in hits] == [("RTCore64", "RTCore64.sys")]
+    checks = {c.id: c for c in security_check.evaluate({"vuln_drivers": [
+        {"name": "RTCore64.sys", "path": str(bad), "service": "RTCore64", "category": "vulnerable"}]})}
+    assert checks["vuln_drivers"].status == security_check.BAD
+    assert checks["vuln_drivers"].fix_label
+    ok = {c.id: c for c in security_check.evaluate({"vuln_drivers": []})}
+    assert ok["vuln_drivers"].status == security_check.OK
+    assert "vuln_drivers" not in {c.id for c in security_check.evaluate({"vuln_drivers": None})}
+    assert "sc.exe config 'RTCore64' start= disabled" in drivers.disable_script("RTCore64")
