@@ -35,16 +35,20 @@ def setup_logging(level: int = logging.INFO) -> Path:
 
 
 class Engine:
-    def __init__(self, settings: Settings | None = None):
+    def __init__(self, settings: Settings | None = None, background_rules: bool = False):
         self.settings = settings or Settings()
         self.sigdb = SignatureDB(data_dir() / "signatures.db")
-        self.yara = YaraEngine(self.rule_dirs(), data_dir() / "cache" / "yara_rules.yarc")
+        self.yara = YaraEngine(self.rule_dirs(), data_dir() / "cache" / "yara_rules.yarc",
+                               background=background_rules)
         self.scan_cache = ScanCache(data_dir() / "cache" / "scancache.db")
         self.scanner = Scanner(self.settings, self.sigdb, self.yara, cache=self.scan_cache)
         from .drivers import DriverList
 
         self.drivers = DriverList(data_dir() / "vulnerable_drivers.json")
         self.scanner.drivers = self.drivers
+        from . import extlist
+
+        self.extlist = extlist.shared()
         try:
             self.scan_cache.prune(self.scanner.generation())
         except Exception as exc:  # poškozená mezipaměť nesmí zastavit program

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
@@ -28,6 +29,7 @@ class BrowserPage(Page):
         self._loaded = False
         nb = ttk.Notebook(self)
         nb.pack(fill="both", expand=True, pady=(4, 0))
+        self.nb = nb
 
         tab = ttk.Frame(nb, padding=12)
         nb.add(tab, text="Nastavení a únosy")
@@ -48,6 +50,7 @@ class BrowserPage(Page):
 
         tab = ttk.Frame(nb, padding=12)
         nb.add(tab, text="Rozšíření prohlížečů")
+        self.ext_tab = tab
         ttk.Label(tab, style="Sub.TLabel", wraplength=860, text=(
             "Škodlivá rozšíření čtou vše, co na webu děláte, mění výsledky vyhledávání nebo kradou hesla. "
             "Prověřte hlavně rozšíření nainstalovaná mimo obchod a ta, která neznáte. Odebrat je můžete "
@@ -64,8 +67,13 @@ class BrowserPage(Page):
         row = ttk.Frame(tab)
         row.pack(fill="x")
         ttk.Button(row, text="Otevřít složku rozšíření", command=self._ext_open).pack(side="left")
+        ttk.Button(row, text="Otevřít správu rozšíření v prohlížeči",
+                   command=self._ext_manage).pack(side="left", padx=6)
         self.ext_detail = ttk.Label(tab, text="", wraplength=860, justify="left", style="Sub.TLabel")
         self.ext_detail.pack(anchor="w", pady=(4, 0))
+        self.ext_db = ttk.Label(tab, text="", justify="left", style="Sub.TLabel")
+        self.ext_db.pack(anchor="w", side="bottom", pady=(6, 0))
+        tab.bind("<Configure>", lambda e: self.ext_db.configure(wraplength=max(e.width - 40, 200)), add="+")
 
         # ------------------------------------------------------ domácí síť
         tab = ttk.Frame(nb, padding=12)
@@ -196,8 +204,30 @@ class BrowserPage(Page):
         self.app.run_bg(lambda: hijack.fix(it), done)
 
     # ------------------------------------------------------- rozšíření
+    def show_extensions_tab(self) -> None:
+        self.nb.select(self.ext_tab)
+
+    def extensions_changed(self) -> None:
+        """Databáze škodlivých rozšíření se změnila – načíst seznam znovu (jen když už je zobrazený)."""
+        if self._loaded:
+            self.load_extensions()
+
+    def _update_db_label(self) -> None:
+        from .. import extlist
+
+        elist = self.app.engine.extlist
+        if len(elist):
+            when = time.strftime("%d.%m.%Y", time.localtime(elist.updated)) if elist.updated else "?"
+            text = (f"Databáze škodlivých rozšíření: {len(elist)} rozšíření Chrome a Edge, aktualizováno {when}. "
+                    f"Zdroj: {extlist.SOURCE_LABEL}.")
+        else:
+            text = ("Databáze škodlivých rozšíření se stáhne při nejbližší aktualizaci (Aktualizace → "
+                    "Aktualizovat vše).")
+        self.ext_db.configure(text=text)
+
     def load_extensions(self) -> None:
         self.ext_status.configure(text="Načítám…")
+        self._update_db_label()
 
         def done(exts):
             self.extensions = exts
@@ -205,12 +235,20 @@ class BrowserPage(Page):
             for n, e in enumerate(exts):
                 why = "; ".join(e.reasons) or (", ".join(e.permissions[:4]) if e.permissions else "")
                 name = e.name + ("" if e.enabled else " (vypnuto)")
+                label = RISK_LABELS.get(e.risk, e.risk)
+                if getattr(e, "listed", "") == "malicious":
+                    label = "✖ škodlivé"
+                elif getattr(e, "listed", ""):
+                    label = "✖ podezřelé"
                 self.ext_tree.insert("", "end", iid=str(n), values=(
-                    RISK_LABELS.get(e.risk, e.risk), f"{e.browser} – {e.profile}", name, e.source, why),
+                    label, f"{e.browser} – {e.profile}", name, e.source, why),
                     tags=(RISK_TAGS.get(e.risk, ""),))
             risky = sum(1 for e in exts if e.risk in ("bad", "warn"))
-            self.ext_status.configure(text=f"Rozšíření: {len(exts)}, k prověření: {risky}",
-                                      foreground=ORANGE if risky else "")
+            listed = sum(1 for e in exts if getattr(e, "listed", ""))
+            text = f"Rozšíření: {len(exts)}, k prověření: {risky}"
+            if listed:
+                text += f", na seznamu škodlivých: {listed} – odeberte je v prohlížeči"
+            self.ext_status.configure(text=text, foreground=RED if listed else (ORANGE if risky else ""))
 
         self.app.run_bg(hijack.list_extensions, done,
                         lambda exc: self.ext_status.configure(text=f"Chyba: {exc}", foreground=RED))
@@ -225,6 +263,12 @@ class BrowserPage(Page):
             self.ext_detail.configure(text=(
                 f"{e.name} {e.version}  •  ID: {e.id}\nOprávnění: {', '.join(e.permissions) or 'běžná'}\n"
                 + ("Důvod: " + "; ".join(e.reasons) if e.reasons else "")))
+
+    def _ext_manage(self) -> None:
+        e = self._ext_selected()
+        if e and not hijack.open_extensions_page(e.browser, e.id):
+            messagebox.showinfo(APP_NAME, f"Otevřete v prohlížeči {e.browser} nabídku Nastavení → Rozšíření "
+                                          f"a rozšíření „{e.name}“ odeberte.")
 
     def _ext_open(self) -> None:
         e = self._ext_selected()

@@ -1,3 +1,27 @@
+## Antivir 2.0.0
+
+Ochrana prohlížeče, přehlednější skenování a rychlejší start.
+
+**Škodlivá rozšíření prohlížečů**
+- Antivir jednou týdně stáhne veřejnou databázi přes 9 000 škodlivých rozšíření Chrome a Edge ([chrome-mal-ids](https://github.com/The-Privacy-Commons-Institute/chrome-mal-ids) od The Privacy Commons Institute, licence CC BY 4.0) a porovná s ní rozšíření ve všech vašich prohlížečích a profilech.
+- Najde i rozšíření, které bylo léta neškodné a zezlovělo až aktualizací (útočníci oblíbená rozšíření kupují) – na takové upozornění na nové rozšíření nestačí.
+- Nález ohlásí oknem s tlačítkem **Otevřít správu rozšíření**, zapíše ho do historie a ukáže v **Kontrole zabezpečení**; v Prohlížeče a síť → Rozšíření prohlížečů je označený jako „škodlivé“ i s tím, co dělá (krade hesla, vnucuje reklamy…).
+
+**Vypnutí automatického přehrávání**
+- Kontrola zabezpečení nově zjistí, zda Windows po připojení flash disku nebo telefonu nabízí rovnou spustit jeho obsah, a jedním kliknutím to vypne (jen pro váš účet, vrátit jde v Nastavení → Rozšířená ochrana).
+
+**Nová stránka Skenování**
+- Velké dlaždice pro rychlý, úplný sken, složku a soubory.
+- Kruhový ukazatel v procentech, počet zkontrolovaných souborů z celkového počtu, rychlost (souborů za sekundu), **odhad zbývajícího času** a právě kontrolovaná složka. Po skončení jasný výsledek: „vše v pořádku“, nebo kolik hrozeb se našlo.
+
+**„Zatímco jste byli pryč“**
+- Když otevřete okno Antiviru z oznamovací oblasti (nebo po startu počítače), Přehled krátce shrne hrozby a upozornění, které mezitím přišly, s tlačítkem na jejich podrobnosti.
+
+**Rychlejší start**
+- Okno se ukáže dřív: pravidla YARA se načítají na pozadí, štíty se spouštějí až po vykreslení okna a stránky se vytvářejí postupně, až když je potřeba. Doba startu se zapisuje do protokolu.
+
+Instalace: stáhněte `Antivir-Setup-2.0.0.exe` níže. Nainstalované verze od 1.2.0 se aktualizují samy.
+
 ## Antivir 1.9.0
 
 Zaměřeno na to, čím se Windows napadají v roce 2026 nejčastěji – podvodné přílohy a podvod ClickFix – a na přehlednost.

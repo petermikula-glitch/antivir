@@ -141,3 +141,14 @@ def daily_counts(events: list[Event], days: int = 30, now: float | None = None) 
             elif ev.level in ("suspicious", "warn"):
                 buckets[day][1] += 1
     return [(f"{d.day}.{d.month}.", t, w) for d, (t, w) in sorted(buckets.items())]
+
+
+def away_summary(events: list[Event], since: float, limit: int = 3) -> dict | None:
+    """Souhrn „Zatímco jste byli pryč“: hrozby a upozornění od `since` (None = nic důležitého).
+    {"threats": n, "warnings": n, "latest": [Event, …] (nejnovější první)}"""
+    important = [ev for ev in events if ev.time >= since and ev.level in ("malware", "suspicious", "warn")]
+    if not important:
+        return None
+    threats = sum(1 for ev in important if ev.level == "malware")
+    important.sort(key=lambda ev: ev.time)
+    return {"threats": threats, "warnings": len(important) - threats, "latest": important[::-1][:limit]}

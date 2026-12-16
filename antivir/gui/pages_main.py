@@ -12,8 +12,8 @@ from tkinter import filedialog, messagebox, ttk
 from .. import APP_NAME, autoruns, cleaner, history, processes, security_check, software_updater, winutil
 from ..config import full_scan_targets, quick_scan_targets
 from ..scanner import VERDICT_LABELS, ScanResult, ScanSummary
-from .common import (BLUE, BORDER, CARD, FONT, GRAY, GREEN, ORANGE, RED, ActionDialog, Page, ScrollArea,
-                     draw_activity_chart, draw_score_ring, make_tree, px)
+from .common import (ACCENT, BG, BLUE, BORDER, CARD, FG, FONT, GRAY, GREEN, ORANGE, RED, ActionDialog, Page,
+                     ScrollArea, draw_activity_chart, draw_score_ring, make_tree, px)
 
 log = logging.getLogger(__name__)
 
@@ -77,9 +77,27 @@ class OverviewPage(Page):
         self.scroll.pack(fill="both", expand=True)
         body = self.scroll.body
 
+        # Souhrn „Zatímco jste byli pryč“ (zobrazí se jen po návratu, když se něco stalo)
+        self.away = tk.Frame(body, bg=CARD, highlightthickness=1, highlightbackground=BORDER)
+        self.away_bar = tk.Frame(self.away, bg=ORANGE, width=px(5))
+        self.away_bar.pack(side="left", fill="y")
+        away_btns = tk.Frame(self.away, bg=CARD)
+        away_btns.pack(side="right", padx=14)
+        ttk.Button(away_btns, text="Zobrazit události", command=self._away_open).pack(side="left")
+        ttk.Button(away_btns, text="Zavřít", command=self.hide_away).pack(side="left", padx=(6, 0))
+        away_txt = tk.Frame(self.away, bg=CARD)
+        away_txt.pack(side="left", fill="both", expand=True, padx=14, pady=8)
+        self.away_title = tk.Label(away_txt, text="", bg=CARD, fg=FG, font=(FONT, 11, "bold"), anchor="w")
+        self.away_title.pack(fill="x")
+        self.away_list = tk.Label(away_txt, text="", bg=CARD, fg=GRAY, font=(FONT, 9), anchor="w", justify="left")
+        self.away_list.pack(fill="x")
+        away_txt.bind("<Configure>", lambda e: self.away_list.configure(wraplength=max(e.width - 4, 100)))
+        self._away_days: int | None = 7
+
         # Stavová karta
         card = tk.Frame(body, bg=CARD, highlightthickness=1, highlightbackground=BORDER)
         card.pack(fill="x")
+        self.status_card = card
         self.status_canvas = tk.Canvas(card, width=px(86), height=px(86), bg=CARD, highlightthickness=0)
         self.status_canvas.pack(side="left", padx=20, pady=12)
         # Tlačítka se balí dřív než text, aby je dlouhý text nikdy neořízl.
@@ -171,6 +189,38 @@ class OverviewPage(Page):
 
     def on_show(self):
         self.refresh()
+
+    # ------------------------------------------------ zatímco jste byli pryč
+    def show_away(self, summary: dict, since: float) -> None:
+        threats, warnings = summary["threats"], summary["warnings"]
+        parts = []
+        if threats:
+            parts.append(plural(threats, "hrozbu", "hrozby", "hrozeb"))
+        if warnings:
+            parts.append(plural(warnings, "upozornění", "upozornění", "upozornění"))
+        self.away_title.configure(text="Zatímco jste byli pryč, Antivir zachytil " + " a ".join(parts) + ".")
+        lines = []
+        for ev in summary["latest"]:
+            when = time.strftime("%d.%m. %H:%M", time.localtime(ev.time))
+            what = ev.obj or ev.text
+            lines.append(f"{when}  {ev.source}: {what[:110]}")
+        more = threats + warnings - len(lines)
+        if more > 0:
+            lines.append(f"… a {plural(more, 'další', 'další', 'dalších')}")
+        self.away_list.configure(text="\n".join(lines))
+        self.away_bar.configure(bg=RED if threats else ORANGE)
+        days = (time.time() - since) / 86400
+        self._away_days = 7 if days <= 6.5 else 30 if days <= 29.5 else None
+        if not self.away.winfo_manager():
+            self.away.pack(fill="x", pady=(0, 10), before=self.status_card)
+
+    def hide_away(self) -> None:
+        self.away.pack_forget()
+
+    def _away_open(self) -> None:
+        self.hide_away()
+        self.app.show_page("protection")
+        self.app.pages["protection"].show_events(days=self._away_days)
 
     def refresh(self) -> None:
         color, title, sub = self.app.status()
@@ -359,6 +409,65 @@ class OverviewPage(Page):
                 self.app.show_page(target)
 
 
+def format_duration(seconds: float) -> str:
+    seconds = int(round(seconds))
+    if seconds < 60:
+        return f"{seconds} s"
+    minutes, sec = divmod(seconds, 60)
+    if minutes < 60:
+        return f"{minutes} min {sec} s"
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours} h {minutes} min"
+
+
+class ScanTile(tk.Frame):
+    """Klikací dlaždice typu skenu (ikona, název, krátký popis)."""
+
+    def __init__(self, parent, icon: str, title: str, desc: str, command):
+        super().__init__(parent, bg=CARD, highlightthickness=1, highlightbackground=BORDER, cursor="hand2")
+        self.command = command
+        self.state = "normal"
+        self._img = self._img_off = None
+        try:
+            from PIL import ImageTk
+
+            from .common import icon_image
+
+            on, off = icon_image(icon, px(24), ACCENT), icon_image(icon, px(24), GRAY)
+            if on is not None and off is not None:
+                self._img, self._img_off = ImageTk.PhotoImage(on, master=self), ImageTk.PhotoImage(off, master=self)
+        except Exception:
+            pass
+        self.icon = tk.Label(self, image=self._img or "", bg=CARD)
+        if self._img:
+            self.icon.pack(anchor="w", padx=14, pady=(12, 0))
+        self.title = tk.Label(self, text=title, bg=CARD, fg=FG, font=(FONT, 11, "bold"), anchor="w")
+        self.title.pack(fill="x", padx=14, pady=(6 if self._img else 12, 0))
+        self.desc = tk.Label(self, text=desc, bg=CARD, fg=GRAY, font=(FONT, 9), anchor="nw", justify="left",
+                             wraplength=165)  # px() doplní apply_scaling
+        self.desc.pack(fill="both", expand=True, padx=14, pady=(2, 12))
+        for w in (self, self.icon, self.title, self.desc):
+            w.bind("<Button-1>", self._click)
+            w.bind("<Enter>", lambda e: self._hover(True))
+            w.bind("<Leave>", lambda e: self._hover(False))
+
+    def _click(self, _e=None) -> None:
+        if self.state == "normal":
+            self.command()
+
+    def _hover(self, inside: bool) -> None:
+        on = inside and self.state == "normal"
+        self.configure(highlightbackground=ACCENT if on else BORDER)
+
+    def set_state(self, state: str) -> None:
+        self.state = state
+        enabled = state == "normal"
+        self.configure(cursor="hand2" if enabled else "arrow", highlightbackground=BORDER)
+        self.title.configure(fg=FG if enabled else GRAY)
+        if self._img:
+            self.icon.configure(image=self._img if enabled else self._img_off)
+
+
 class ScanPage(Page):
     title = "Skenování"
     subtitle = "Rychlý sken prověří místa, kam se malware ukládá nejčastěji. Úplný sken projde všechny disky."
@@ -369,24 +478,51 @@ class ScanPage(Page):
         self._cancel = threading.Event()
         self._results: dict[str, ScanResult] = {}
         self._pending: list[tuple[list[str], str, bool]] = []
-        bar = ttk.Frame(self)
-        bar.pack(fill="x")
-        self.buttons = [
-            ttk.Button(bar, text="Rychlý sken", style="Big.TButton", command=self.quick_scan),
-            ttk.Button(bar, text="Úplný sken", style="Big.TButton", command=self.full_scan),
-            ttk.Button(bar, text="Skenovat složku…", style="Big.TButton", command=self.scan_folder),
-            ttk.Button(bar, text="Skenovat soubory…", style="Big.TButton", command=self.scan_files),
-        ]
-        for b in self.buttons:
-            b.pack(side="left", padx=(0, 6))
-        self.stop_btn = ttk.Button(bar, text="Zastavit", style="Big.TButton", command=self.cancel, state="disabled")
-        self.stop_btn.pack(side="right")
-        self.progress = ttk.Progressbar(self, mode="indeterminate")
-        self.progress.pack(fill="x", pady=(12, 2))
-        self.status = ttk.Label(self, text="Připraveno.")
-        self.status.pack(fill="x")
-        self.file_lbl = ttk.Label(self, text="", style="Sub.TLabel")
+        self._token = 0          # číslo běžícího skenu (počítání souborů staršího skenu se zahodí)
+        self._total: int | None = None
+        self._started = 0.0
+        self._done_files = 0
+        self._label = ""
+        self._spin = 0
+        self._last_text = 0.0
+        self._found = 0          # nálezy právě běžícího (nebo posledního) skenu
+
+        tiles = tk.Frame(self, bg=BG)
+        tiles.pack(fill="x")
+        defs = [("\ue945", "Rychlý sken", "Místa, kam se malware ukládá nejčastěji. Pár minut.", self.quick_scan),
+                ("\ueda2", "Úplný sken", "Všechny soubory na všech discích. Může trvat i hodiny.", self.full_scan),
+                ("\ue838", "Skenovat složku…", "Vybraná složka, například Stažené soubory.", self.scan_folder),
+                ("\ue8a5", "Skenovat soubory…", "Jeden nebo více vybraných souborů.", self.scan_files)]
+        self.buttons = []
+        for col, (icon, title, desc, cmd) in enumerate(defs):
+            tile = ScanTile(tiles, icon, title, desc, cmd)
+            tile.grid(row=0, column=col, sticky="nsew", padx=(0 if col == 0 else 8, 0))
+            tiles.columnconfigure(col, weight=1, uniform="tile")
+            self.buttons.append(tile)
+
+        # Karta průběhu: kruh s procenty, počty, rychlost, odhad času, právě kontrolovaná složka
+        card = tk.Frame(self, bg=CARD, highlightthickness=1, highlightbackground=BORDER)
+        card.pack(fill="x", pady=(10, 0))
+        self.ring_size = px(84)
+        self.ring = tk.Canvas(card, width=self.ring_size, height=self.ring_size, bg=CARD, highlightthickness=0)
+        self.ring.pack(side="left", padx=(16, 14), pady=12)
+        self.stop_btn = ttk.Button(card, text="Zastavit", command=self.cancel, state="disabled")
+        self.stop_btn.pack(side="right", padx=16)
+        txt = tk.Frame(card, bg=CARD)
+        txt.pack(side="left", fill="both", expand=True, pady=12)
+        self.title_lbl = tk.Label(txt, text="Připraveno ke skenování", bg=CARD, fg=FG, font=(FONT, 14, "bold"),
+                                  anchor="w")
+        self.title_lbl.pack(fill="x")
+        self.status = tk.Label(txt, text="Vyberte typ skenu nahoře.", bg=CARD, fg=GRAY, font=(FONT, 10),
+                               anchor="w", justify="left")
+        self.status.pack(fill="x", pady=(2, 0))
+        self.file_lbl = tk.Label(txt, text="", bg=CARD, fg=GRAY, font=(FONT, 9), anchor="w")
         self.file_lbl.pack(fill="x")
+        self.threat_lbl = tk.Label(txt, text="", bg=CARD, fg=GREEN, font=(FONT, 10, "bold"), anchor="w")
+        self.threat_lbl.pack(fill="x", pady=(4, 0))
+        txt.bind("<Configure>", lambda e: self.status.configure(wraplength=max(e.width - 4, 100)))
+        self._draw_ring(None)
+
         self.tree = make_tree(self, [("path", "Soubor", 480), ("verdict", "Výsledek", 100), ("detail", "Detekce", 340)])
         actions = ttk.Frame(self)
         actions.pack(fill="x")
@@ -397,6 +533,66 @@ class ScanPage(Page):
         ttk.Button(actions, text="Spustit izolovaně", command=self._sandbox).pack(side="left", padx=6)
         ttk.Button(actions, text="Vyčistit seznam", command=self.clear).pack(side="right")
         self.tree.bind("<Double-1>", lambda e: self.explain_selected())
+
+    # ------------------------------------------------------------ průběh
+    def _draw_ring(self, percent: int | None, color: str = BLUE, text: str | None = None,
+                   spinning: bool = False) -> None:
+        c, size = self.ring, self.ring_size
+        c.delete("all")
+        w = max(4, size // 10)
+        pad = w // 2 + 2
+        c.create_oval(pad, pad, size - pad, size - pad, outline=BORDER, width=w)
+        if spinning:
+            c.create_arc(pad, pad, size - pad, size - pad, start=90 - self._spin, extent=-90, style="arc",
+                         outline=color, width=w)
+        elif percent:
+            c.create_arc(pad, pad, size - pad, size - pad, start=90, extent=-359.9 * min(100, percent) / 100,
+                         style="arc", outline=color, width=w)
+        label = text if text is not None else ("" if percent is None else f"{percent} %")
+        c.create_text(size // 2, size // 2, text=label, fill=color if label else GRAY,
+                      font=(FONT, max(9, size // 6), "bold"))
+
+    def _animate(self, token: int) -> None:
+        """Točící se oblouk, dokud se nespočítá, kolik souborů sken projde."""
+        if token != self._token or not self.is_scanning or self._total is not None:
+            return
+        self._spin = (self._spin + 15) % 360
+        self._draw_ring(None, spinning=True, text="")
+        self.after(60, lambda: self._animate(token))
+
+    def _set_total(self, token: int, count: int) -> None:
+        if token != self._token:
+            return
+        self._total = count
+        self._update_progress()
+
+    def _update_progress(self, path: str = "") -> None:
+        from ..scanner import format_remaining, scan_progress, short_path
+
+        n = self._done_files
+        p = scan_progress(n, self._total, time.monotonic() - self._started)
+        count = f"{n:,}".replace(",", " ")
+        if p.percent is None:
+            line = f"Zkontrolováno {count} souborů"
+        else:
+            total = f"{max(self._total or 0, n):,}".replace(",", " ")
+            line = f"Zkontrolováno {count} z {total} souborů"
+            self._draw_ring(p.percent)
+        if p.rate >= 1:
+            line += f"   •   {p.rate:.0f} souborů/s"
+        eta = format_remaining(p.remaining)
+        if eta:
+            line += f"   •   {eta}"
+        self.status.configure(text=line)
+        if path:
+            self.file_lbl.configure(text="Složka: " + short_path(os.path.dirname(path), 90))
+
+    def _show_threats(self, finished: bool = False) -> None:
+        n = self._found
+        if n:
+            self.threat_lbl.configure(text=f"Nalezeno: {plural(n, 'hrozba', 'hrozby', 'hrozeb')}", fg=RED)
+        else:
+            self.threat_lbl.configure(text="Nic nebylo nalezeno" if finished else "Zatím nic nenalezeno", fg=GREEN)
 
     def explain_selected(self) -> None:
         """Vysvětlení vybraného nálezu a nabídka akcí (karanténa, VirusTotal, výjimka)."""
@@ -479,12 +675,8 @@ class ScanPage(Page):
 
     def _set_scanning(self, scanning: bool) -> None:
         for b in self.buttons:
-            b.configure(state="disabled" if scanning else "normal")
+            b.set_state("disabled" if scanning else "normal")
         self.stop_btn.configure(state="normal" if scanning else "disabled")
-        if scanning:
-            self.progress.start(12)
-        else:
-            self.progress.stop()
 
     def start_scan(self, targets: list[str], label: str, show: bool = True, use_cache: bool = True) -> None:
         if self.is_scanning:
@@ -495,10 +687,34 @@ class ScanPage(Page):
             self.app.show_window()
             self.app.show_page("scan")
         self._cancel.clear()
+        self._token += 1
+        token = self._token
+        self._total = None
+        self._done_files = 0
+        self._found = 0
+        self._started = time.monotonic()
+        self._label = label
         self._set_scanning(True)
-        self.status.configure(text=f"{label} probíhá…")
+        self.title_lbl.configure(text=f"{label} probíhá…")
+        self.status.configure(text="Zjišťuji, kolik souborů je potřeba zkontrolovat…")
+        self.file_lbl.configure(text="")
+        self._show_threats()
         log.info("%s: %s", label, ", ".join(targets))
         app = self.app
+        scanner = app.engine.scanner
+
+        def count():
+            """Souběžně spočítá soubory, aby šlo ukázat procenta a odhad času."""
+            n = 0
+            try:
+                for _ in scanner.iter_files(targets):
+                    if self._cancel.is_set() or token != self._token:
+                        return
+                    n += 1
+            except Exception as exc:
+                log.debug("Počítání souborů: %s", exc)
+                return
+            app.post(self._set_total, token, n)
 
         def run():
             try:
@@ -513,24 +729,47 @@ class ScanPage(Page):
 
         self._thread = threading.Thread(target=run, daemon=True)
         self._thread.start()
+        threading.Thread(target=count, daemon=True, name="scan-count").start()
+        self._animate(token)
 
     def _progress(self, n: int, path: str) -> None:
-        self.status.configure(text=f"Zkontrolováno souborů: {n}   •   Nalezeno hrozeb: {len(self._results)}")
-        self.file_lbl.configure(text=path[-140:])
+        self._done_files = n
+        now = time.monotonic()
+        if now - self._last_text >= 0.25:  # text stačí obnovovat 4× za sekundu
+            self._last_text = now
+            self._update_progress(path)
 
     def add_result(self, r: ScanResult) -> None:
         iid = self.tree.insert("", "end", values=(r.path, VERDICT_LABELS[r.verdict], r.description), tags=(r.verdict,))
         self._results[iid] = r
+        if self.is_scanning:
+            self._found += 1
+            self._show_threats()
 
     def _done(self, label: str, s: ScanSummary, show: bool) -> None:
+        self._token += 1  # zastaví počítání souborů a animaci
         self._set_scanning(False)
         self.file_lbl.configure(text="")
         state = "přerušen" if s.cancelled else "dokončen"
-        text = (f"{label} {state}. Zkontrolováno {s.files_scanned} souborů za {s.duration:.0f} s, "
+        text = (f"{label} {state}. Zkontrolováno {s.files_scanned} souborů za {format_duration(s.duration)}, "
                 f"nalezeno hrozeb: {len(s.threats)}.")
         if s.cached:
             text += f" ({s.cached} nezměněných souborů ověřeno rychle podle otisku.)"
-        self.status.configure(text=text)
+        found = len(s.threats)
+        if s.cancelled:
+            self.title_lbl.configure(text=f"{label} přerušen")
+            self._draw_ring(None, ORANGE, "■")
+        elif found:
+            self.title_lbl.configure(text=f"{label} dokončen – {plural(found, 'hrozba', 'hrozby', 'hrozeb')}")
+            self._draw_ring(100, RED, "!")
+        else:
+            self.title_lbl.configure(text=f"{label} dokončen – vše v pořádku")
+            self._draw_ring(100, GREEN, "✔")
+        self.status.configure(text=f"Zkontrolováno {s.files_scanned:,} souborů za {format_duration(s.duration)}"
+                              .replace(",", " ") + (f", z toho {s.cached:,} nezměněných ověřeno rychle podle otisku."
+                                                    .replace(",", " ") if s.cached else "."))
+        self._found = found
+        self._show_threats(finished=not s.cancelled)
         log.info(text)
         self.app.settings.set("last_scan", time.strftime("%Y-%m-%d %H:%M"))
         if s.threats:
@@ -552,6 +791,8 @@ class ScanPage(Page):
     def clear(self) -> None:
         self.tree.delete(*self.tree.get_children())
         self._results.clear()
+        if not self.is_scanning:
+            self.threat_lbl.configure(text="")
 
     def quarantine_selected(self) -> None:
         sel = [i for i in self.tree.selection() if i in self._results]

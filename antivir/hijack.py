@@ -436,6 +436,7 @@ class Extension:
     risk: str  # ok / info / warn / bad
     reasons: list[str]
     path: str
+    listed: str = ""  # malicious / disputed – rozšíření je v databázi škodlivých (extlist)
 
 
 def _msg(text: str, ext_dir: str, locale: str | None) -> str:
@@ -529,8 +530,14 @@ def list_extensions() -> list[Extension]:
             out.append(Extension("Firefox", os.path.basename(prof), addon.get("id", ""), name,
                                  addon.get("version", ""), addon.get("active", True), "Firefox", risky, risk, reasons,
                                  addon.get("path") or ""))
+    try:
+        from . import extlist
+
+        extlist.mark(extlist.shared(), out)
+    except Exception as exc:  # databáze rozšíření je jen doplněk
+        log.debug("Databáze škodlivých rozšíření: %s", exc)
     order = {"bad": 0, "warn": 1, "info": 2, "ok": 3}
-    out.sort(key=lambda e: (order.get(e.risk, 9), e.browser, e.name.lower()))
+    out.sort(key=lambda e: (not e.listed, order.get(e.risk, 9), e.browser, e.name.lower()))
     return out
 
 

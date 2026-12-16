@@ -27,6 +27,30 @@ from ..tools import UsbGuard, last_slot, scheduled_scan_due
 from .common import FONT, GREEN, ORANGE, RED, SIDEBAR, SIDEBAR_ACTIVE, SIDEBAR_FG, ActionDialog, apply_scaling, px, setup_styles
 
 log = logging.getLogger(__name__)
+STARTED_AT = time.perf_counter()  # pro záznam doby startu do protokolu
+
+
+class LazyPages(dict):
+    """Slovník stránek, který stránku vytvoří až při prvním přístupu přes [].
+    `get()` stránku nevytváří (vrátí None) – hodí se pro obnovení jen už existujících stránek."""
+
+    def __init__(self, classes: dict, factory):
+        super().__init__()
+        self._order = list(classes)
+        self._factory = factory
+
+    def __missing__(self, key):
+        if key not in self._order:
+            raise KeyError(key)
+        page = self._factory(key)
+        self[key] = page
+        return page
+
+    def __contains__(self, key) -> bool:
+        return key in self._order
+
+    def missing(self) -> list:
+        return [k for k in self._order if not dict.__contains__(self, k)]
 
 AUTO_UPDATE_HOURS = 12
 SHIELD_KEYS = {"realtime": "realtime_enabled", "ransomware": "ransomware_enabled", "netshield": "netshield_enabled",
@@ -58,6 +82,7 @@ class App:
         from .pages_system import SecurityPage, SystemPage
         from .pages_tools import LogPage, SettingsPage, ToolsPage, UpdatePage
 
+        self._started_at = STARTED_AT
         self.root = root
         self.engine = engine
         self.settings = engine.settings
@@ -147,11 +172,13 @@ class App:
             ("settings", "Nastavení", SettingsPage),
             ("log", "Protokol", LogPage),
         ]
-        self.pages: dict[str, ttk.Frame] = {}
+        # Stránky se vytvářejí postupně až po prvním vykreslení okna (rychlejší start); stránka, kterou
+        # někdo potřebuje dřív, se vytvoří hned při prvním přístupu.
+        self._page_classes = {key: cls for key, _label, cls in page_defs}
+        self.pages: LazyPages = LazyPages(self._page_classes, self._create_page)
         self._nav: dict[str, tk.Label] = {}
         self._nav_icons: dict[str, tuple] = {}
-        for key, label, cls in page_defs:
-            self.pages[key] = cls(self.content, self)
+        for key, label, _cls in page_defs:
             icons = self._make_nav_icons(key)
             nav = tk.Label(self.sidebar, text=("  " if icons else "   ") + label, bg=SIDEBAR, fg=SIDEBAR_FG,
                            anchor="w", font=(FONT, 11), padx=14, pady=7, cursor="hand2",
@@ -163,16 +190,16 @@ class App:
             self._nav[key] = nav
         tk.Label(self.sidebar, text=f"verze {__version__}", bg=SIDEBAR, fg="#6b7280",
                  font=(FONT, 8)).pack(side="bottom", pady=10)
-        apply_scaling(self.content)
         self.current_page = ""
         self.show_page("overview")
 
         self._poll()
-        self.start_services()
-        self._start_tray()
-        self.refresh_status()
+        # Štíty a ikona v oznamovací oblasti až po vykreslení okna – okno se ukáže dřív.
+        root.after_idle(lambda: root.after(1, self._start_background))
         if minimized and self._tray is not None:
             root.withdraw()
+        else:
+            root.after(1500, self.welcome_back)
         root.after(5000, self._maybe_auto_update)
         root.after(20000, self._scheduler_tick)
         root.after(30000, self._maybe_app_update)
@@ -182,10 +209,34 @@ class App:
         root.after(30000, self._shield_watchdog)
         root.after(15000, self._self_protect_setup)
         root.after(20000, self._check_integrity)
+        root.after(45000, self._check_bad_extensions)
         if self._unexpected:
             root.after(4000, self._report_unexpected_end)
         if scan_paths:
             root.after(1200, lambda: self.scan_from_shell(scan_paths))
+
+    def _create_page(self, key: str) -> ttk.Frame:
+        started = time.perf_counter()
+        page = self._page_classes[key](self.content, self)
+        apply_scaling(page)
+        log.debug("Stránka %s vytvořena za %.0f ms", key, (time.perf_counter() - started) * 1000)
+        return page
+
+    def _start_background(self) -> None:
+        self.start_services()
+        self._start_tray()
+        self.refresh_status()
+        log.info("Antivir spuštěn za %.1f s", time.perf_counter() - self._started_at)
+        self.root.after(50, self._build_next_page)
+
+    def _build_next_page(self) -> None:
+        """Dovytvoří zbývající stránky po jedné, aby okno mezitím reagovalo."""
+        if self._closing:
+            return
+        missing = self.pages.missing()
+        if missing:
+            self.pages[missing[0]]
+            self.root.after(20, self._build_next_page)
 
     # ---------------------------------------------------------------- vlákna
     def post(self, fn, *args) -> None:
@@ -265,10 +316,31 @@ class App:
         page.on_show()
 
     def show_window(self) -> None:
+        returning = not self.window_visible()
         self.root.deiconify()
         self.root.lift()
         self.root.focus_force()
         self.root.after(300, self._maybe_wizard)
+        if returning:
+            self.welcome_back()
+
+    def mark_away(self) -> None:
+        """Okno se zavírá – od teď se sbírá souhrn „Zatímco jste byli pryč“."""
+        self.settings.set("ui_last_seen", time.time())
+
+    def welcome_back(self) -> None:
+        """Po návratu do okna shrne hrozby a upozornění, které přišly mezitím."""
+        from ..history import KEEP_LINES, away_summary
+
+        since = float(self.settings.get("ui_last_seen") or 0)
+        if since <= 0:
+            return
+
+        def done(summary):
+            if summary:
+                self.pages["overview"].show_away(summary, since)
+
+        self.run_bg(lambda: away_summary(self.history.recent(KEEP_LINES, since), since), done)
 
     # ------------------------------------------------------------- průvodce
     def open_wizard(self) -> None:
@@ -902,6 +974,10 @@ class App:
 
         v = a.data.get("value") or {}
         risky = bool(v.get("reasons")) or not a.data.get("new", True)
+        if v.get("listed"):  # na škodlivé rozšíření z databáze už znovu neupozorňovat
+            key = f"{v.get('browser')}|{v.get('profile')}|{v.get('id')}"
+            known = set(self.settings.get("ext_alerted") or [])
+            self.settings.set("ext_alerted", sorted(known | {key}))
         self.add_event("Hlídač systému", f"rozšíření {v.get('name', '?')}", "Upozornění",
                        a.detail.replace("\n", "; "), "suspicious" if risky else "info", count=False)
         open_page = ("Otevřít správu rozšíření", lambda: hijack.open_extensions_page(v.get("browser", ""),
@@ -913,6 +989,54 @@ class App:
                           "odstraňte ho ve správě rozšíření prohlížeče.")
         self._alert(a.title, a.detail.split("\n", 1)[0][:200], a.title, msg,
                     [open_page, ("Prohlížeče a síť", lambda: self.show_page("browser")), ("Je to v pořádku", None)])
+
+    def _check_bad_extensions(self) -> None:
+        """Porovná nainstalovaná rozšíření s databází škodlivých; každé nahlásí jen jednou."""
+        if self._closing or not len(self.engine.extlist):
+            return
+        from .. import extlist
+
+        def done(hits):
+            known = set(self.settings.get("ext_alerted") or [])
+            new = [h for h in hits if f"{h.browser}|{h.profile}|{h.id}" not in known]
+            if not new:
+                return
+            self.settings.set("ext_alerted", sorted(known | {f"{h.browser}|{h.profile}|{h.id}" for h in hits}))
+            self._on_bad_extensions(new)
+
+        self.run_bg(lambda: extlist.check_installed(self.engine.extlist), done)
+
+    def _on_bad_extensions(self, hits) -> None:
+        from .. import hijack
+
+        bad = [h for h in hits if h.category == "malicious"] or hits
+        for h in hits:
+            self.add_event("Rozšíření prohlížečů", f"{h.name} ({h.browser} – {h.profile})",
+                           "Varování" if h.category == "malicious" else "Upozornění",
+                           f"{h.label}; ID {h.id}", "malware" if h.category == "malicious" else "suspicious",
+                           count=False)
+        try:
+            self.pages["browser"].extensions_changed()
+        except (KeyError, AttributeError):
+            pass
+        names = "\n".join(f"• {h.name} ({h.browser} – {h.profile}): {h.label}" for h in hits[:6])
+        first = bad[0]
+        msg = (f"V prohlížeči máte rozšíření, které je na veřejném seznamu škodlivých rozšíření:\n\n{names}\n\n"
+               "Taková rozšíření kradou hesla a přihlášení, sledují, co na webu děláte, nebo podvrhují reklamy "
+               "a výsledky vyhledávání. Odeberte je ve správě rozšíření prohlížeče (tlačítko Odebrat) a pak si "
+               "pro jistotu změňte hesla k důležitým účtům.")
+        title = "Škodlivé rozšíření prohlížeče" if any(h.category == "malicious" for h in hits) \
+            else "Podezřelé rozšíření prohlížeče"
+        self._alert(title, f"{first.name} ({first.browser}) – {first.label}", title, msg,
+                    [("Otevřít správu rozšíření", lambda: hijack.open_extensions_page(first.browser, first.id)),
+                     ("Prohlížeče a síť", lambda: self.show_extensions()), ("Později", None)])
+
+    def show_extensions(self) -> None:
+        self.show_page("browser")
+        try:
+            self.pages["browser"].show_extensions_tab()
+        except (KeyError, AttributeError):
+            pass
 
     # ---------------------------------------------------- ochrana hesel
     def _on_credential_alert(self, a) -> None:
@@ -1167,8 +1291,9 @@ class App:
             "Poslední aktualizace": self.engine.sigdb.get_meta("last_update") or "nikdy",
             "Síťový štít": f"{len(bl.ips)} IP, {len(bl.domains)} domén (aktualizováno {bl.updated or 'nikdy'})",
             "Zneužitelné ovladače": f"{len(self.engine.drivers)} otisků",
-            "YARA": (f"{len(self.engine.yara.rule_files)} souborů pravidel" if self.engine.yara.available
-                     else f"nedostupné ({self.engine.yara.error})"),
+            "Škodlivá rozšíření": f"{len(self.engine.extlist)} v databázi",
+            "YARA": (f"{len(self.engine.yara.rule_files)} souborů pravidel" if self.engine.yara.wait_ready(30)
+                     and self.engine.yara.available else f"nedostupné ({self.engine.yara.error})"),
         }
         secrets = [winutil.unprotect_secret(self.settings.get(k) or "") for k in ("vt_api_key", "github_token")]
 
@@ -1400,6 +1525,16 @@ class App:
                     messages.append(f"{n} otisků zneužívaných ovladačů")
                 except Exception as exc:
                     errors.append(f"seznam ovladačů: {short_error(exc)}")
+            ext_updated = False
+            if full or self.engine.extlist.due():
+                try:
+                    n = self.engine.extlist.update(progress)
+                    messages.append(f"{n} škodlivých rozšíření prohlížečů")
+                    ext_updated = True
+                except Exception as exc:
+                    errors.append(f"seznam rozšíření: {short_error(exc)}")
+            if ext_updated:
+                self.post(self._check_bad_extensions)
             s = self.settings
             if s.get("yara_forge_enabled") and (full or not silent or yara_forge.due(s.get("last_forge_update"))):
                 try:
@@ -1561,12 +1696,15 @@ class App:
             self.quit()
             return
         self.root.withdraw()
+        self.mark_away()
         if not self._tray_hint_shown:
             self._tray_hint_shown = True
             self.notify(APP_NAME, "Antivir běží dál v oznamovací oblasti a chrání počítač.")
 
     def quit(self, reason: str = "user") -> None:
         self.session.end(reason)
+        if self.window_visible():
+            self.mark_away()
         self._closing = True
         logging.getLogger().removeHandler(self._log_handler)
         self.pages["scan"].cancel()
@@ -1605,7 +1743,7 @@ def run_gui(minimized: bool = False, scan_paths: list[str] | None = None, uri: s
         except Exception:
             pass
     root = tk.Tk()
-    engine = Engine()
+    engine = Engine(background_rules=True)
     app = App(root, engine, minimized=minimized and not scan_paths, scan_paths=scan_paths)
     if uri:
         # Akce z oznámení, které patřilo už ukončené instanci – stačí otevřít okno.
