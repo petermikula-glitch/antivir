@@ -123,6 +123,9 @@ def cmd_selftest(args) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from .macros import ensure_std_streams
+
+    ensure_std_streams()  # Antivir.exe bez konzole – knihovny pak nespadnou na zápisu do sys.stdout
     # Konzole ve Windows nemusí umět češtinu – neznámé znaky nahradíme.
     for stream in (sys.stdout, sys.stderr):
         if stream is not None and hasattr(stream, "reconfigure"):

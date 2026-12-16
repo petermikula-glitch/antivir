@@ -516,6 +516,19 @@ def test_selftest(tmp_path):
     assert rc == 0, text
 
 
+def test_ensure_std_streams(monkeypatch):
+    import sys
+
+    monkeypatch.setattr(sys, "stdout", None)
+    monkeypatch.setattr(sys, "stderr", None)
+    macros.ensure_std_streams()
+    assert sys.stdout is not None and sys.stderr is not None
+    sys.stdout.write("x")
+    sys.stdout.flush()
+    sys.stdout.close()
+    sys.stderr.close()
+
+
 def test_requirements_list_new_libraries():
     from pathlib import Path
 

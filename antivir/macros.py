@@ -8,6 +8,8 @@ spustí samo při otevření dokumentu A stahuje z internetu nebo spouští prog
 from __future__ import annotations
 
 import logging
+import os
+import sys
 
 from .heuristics import MALWARE, SUSPICIOUS, Finding
 
@@ -70,12 +72,21 @@ def classify(analysis: list[tuple[str, str, str]], stomping: bool = False, xlm: 
     return findings
 
 
+def ensure_std_streams() -> None:
+    """Okenní program (bez konzole) má sys.stdout/stderr = None; knihovny, které do nich píší, by spadly."""
+    for name in ("stdout", "stderr"):
+        if getattr(sys, name) is None:
+            setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))
+
+
 def check_macros(path: str, data: bytes) -> list[Finding]:
     if not is_candidate(path, data):
         return []
     try:
+        ensure_std_streams()  # olevba na Windows zapíná colorclass, který potřebuje sys.stdout
         from oletools.olevba import VBA_Parser
-    except Exception:  # pragma: no cover - balíček je v požadavcích
+    except Exception as exc:  # pragma: no cover - balíček je v požadavcích
+        log.debug("Rozbor maker není k dispozici: %s", exc)
         return []
     parser = None
     try:
