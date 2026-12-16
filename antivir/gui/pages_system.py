@@ -163,7 +163,8 @@ class SystemPage(Page):
             self.proc_btn.configure(state="normal")
             self.set_processes(procs)
 
-        self.app.run_bg(lambda: processes.scan_processes(app.engine.scanner, progress), done,
+        yara = app.engine.yara if app.settings.get("scan_memory") else None
+        self.app.run_bg(lambda: processes.scan_processes(app.engine.scanner, progress, yara_engine=yara), done,
                         lambda exc: self.proc_btn.configure(state="normal"))
 
     def set_processes(self, procs: list[processes.ProcessInfo]) -> None:
@@ -185,9 +186,11 @@ class SystemPage(Page):
             unsigned = p.signature == "nepodepsáno" or "⚠" in p.signature
             if self.only_sus.get() and not (p.is_threat or unsigned):
                 continue
-            res = (VERDICT_LABELS[p.result.verdict] + (f": {p.result.description}" if p.is_threat else "")
-                   if p.result else "")
-            tag = p.result.verdict if p.is_threat else ("warn" if unsigned else "")
+            if p.is_threat:
+                verdict = p.result.verdict if p.result is not None and p.result.is_threat else "suspicious"
+                res, tag = f"{VERDICT_LABELS[verdict]}: {p.description}", verdict
+            else:
+                res, tag = (VERDICT_LABELS[p.result.verdict] if p.result else ""), ("warn" if unsigned else "")
             iid = self.proc_tree.insert("", "end", values=(p.name, p.pid, p.signature, res, p.exe), tags=(tag,))
             self.procs[iid] = p
 

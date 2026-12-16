@@ -73,6 +73,9 @@ jobs:
           --collect-submodules msoffcrypto
           run_antivir.py
 
+      - name: Manifest pro kontrolu vlastních souborů
+        run: python -m antivir.integrity dist\Antivir
+
       - name: Kontrola sestaveného programu
         shell: pwsh
         run: |

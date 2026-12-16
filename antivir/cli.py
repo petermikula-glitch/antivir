@@ -113,6 +113,15 @@ def cmd_selftest(args) -> int:
     except Exception as exc:  # noqa: BLE001
         ok = False
         lines.append(f"FAIL 7z round-trip: {exc!r}")
+    if getattr(sys, "frozen", False):
+        from . import integrity
+
+        rep = integrity.check_installation()
+        if rep is None or not rep.ok or rep.checked == 0:
+            ok = False
+            lines.append(f"FAIL integrity: {rep.summary() if rep else 'nelze ověřit'}")
+        else:
+            lines.append(f"OK   integrity ({rep.checked} souborů)")
     text = "\n".join(lines) + "\n"
     if args.output:
         with open(args.output, "w", encoding="utf-8") as fh:
@@ -139,6 +148,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--scan", nargs="+", metavar="CESTA", dest="shell_scan",
                         help="zkontrolovat soubory v grafickém rozhraní (nabídka Průzkumníka)")
     parser.add_argument("--uri", help=argparse.SUPPRESS)  # tlačítko v oznámení Windows (antivir:…)
+    parser.add_argument("--watchdog", action="store_true", help=argparse.SUPPRESS)  # hlídací naplánovaná úloha
     sub = parser.add_subparsers(dest="command")
 
     p = sub.add_parser("scan", help="skenovat soubory a složky")
@@ -168,7 +178,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.command in (None, "gui"):
         from .gui import run_gui
 
-        return run_gui(minimized=args.minimized, scan_paths=args.shell_scan, uri=args.uri)
+        return run_gui(minimized=args.minimized or args.watchdog, scan_paths=args.shell_scan, uri=args.uri,
+                       watchdog=args.watchdog)
     if args.command == "quarantine" and args.action != "list" and not args.id:
         parser.error("chybí ID položky")
     return args.func(args)

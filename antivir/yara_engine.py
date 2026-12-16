@@ -125,6 +125,23 @@ class YaraEngine:
             return
         self._save_cache(fingerprint)
 
+    def match_process(self, pid: int, timeout: int = 20) -> list[Finding]:
+        """Prohledá paměť běžícího procesu (malware, který žije jen v paměti). Nálezy jsou vždy jen
+        „podezřelé“ – v paměti bývají i cizí data (stažené stránky, texty)."""
+        if self.rules is None:
+            return []
+        try:
+            matches = self.rules.match(pid=int(pid), timeout=timeout)
+        except Exception as exc:  # proces skončil, je chráněný nebo vypršel čas
+            log.debug("YARA (paměť PID %s): %s", pid, exc)
+            return []
+        findings = []
+        for m in matches:
+            desc = m.meta.get("description") or m.rule
+            text = f"{m.rule} – {desc}" if desc != m.rule else m.rule
+            findings.append(Finding(SUSPICIOUS, "paměť", f"V paměti procesu: {text}"))
+        return findings
+
     def match(self, data: bytes) -> list[Finding]:
         if self.rules is None:
             return []

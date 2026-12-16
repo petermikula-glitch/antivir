@@ -192,6 +192,15 @@ DEFAULTS: dict = {
     "clipboard_guard": True,         # ochrana schránky (podvržené účty a adresy, nebezpečné odkazy)
     "sysguard_enabled": True,        # hlídání spouštění, hosts, DNS a proxy v reálném čase
     "wizard_done": None,
+    # v1.7
+    "clickfix_guard": True,          # nebezpečné příkazy ve schránce a v okně Spustit (podvod ClickFix)
+    "credential_guard": True,        # neznámé programy sahající na hesla a cookies prohlížečů
+    "credential_trusted": [],
+    "extension_watch": True,         # nová rozšíření prohlížečů a nová oprávnění
+    "usb_trap_fix": True,            # past se zástupci na flash discích
+    "scan_memory": True,             # YARA v paměti nepodepsaných procesů
+    "self_protect": True,            # hlídací úloha: znovu spustit Antivir, když ho něco ukončí
+    "integrity_check": True,         # kontrola vlastních souborů
     "security_score": None,          # [skóre, rada, čas]
     # Aktualizace aplikace z GitHub Releases
     "app_auto_update": True,

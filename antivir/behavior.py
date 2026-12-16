@@ -21,6 +21,8 @@ import threading
 from dataclasses import dataclass, field
 from typing import Callable
 
+from .clickfix import LAUNCHER_EXES, analyze_command
+
 log = logging.getLogger(__name__)
 
 try:
@@ -121,11 +123,38 @@ class BehaviorAlert:
     extra: list[str] = field(default_factory=list)
 
 
-def evaluate(name: str, cmdline: str, parent: str) -> list[Rule | tuple[str, str, str]]:
-    """Vrátí porušená pravidla. Kromě RULES kontroluje i vztah rodič–potomek."""
+CHROMIUM = frozenset({"chrome.exe", "msedge.exe", "brave.exe", "vivaldi.exe", "opera.exe", "browser.exe"})
+_DEBUG_RX = _rx(r"--remote-debugging-(port|pipe)\b")
+_UDD_RX = _rx(r"--user-data-dir\s*=?\s*\"?([^\"]+?)\"?(\s+--|\s*$)")
+_REAL_PROFILE_RX = _rx(r"\\(google\\chrome( beta| dev| sxs)?|microsoft\\edge( beta| dev| sxs)?|"
+                       r"bravesoftware\\brave-browser|vivaldi|opera software\\[^\\]+|yandex\\yandexbrowser|"
+                       r"chromium)\\user data\\?$")
+
+
+def browser_debug_theft(name: str, cmdline: str, parent: str) -> bool:
+    """Prohlížeč spuštěný s ladicím portem nad skutečným profilem uživatele – způsob, jak zloději hesel
+    obcházejí šifrování cookies (App-Bound Encryption). Automatizační nástroje používají dočasný profil."""
+    if name not in CHROMIUM or parent in CHROMIUM or not _DEBUG_RX.search(cmdline or ""):
+        return False
+    m = _UDD_RX.search(cmdline)
+    return m is None or bool(_REAL_PROFILE_RX.search(m.group(1).strip().rstrip("\\")+"\\"))
+
+
+def evaluate(name: str, cmdline: str, parent: str) -> list[Rule | tuple]:
+    """Vrátí porušená pravidla: Rule, nebo (id, závažnost, název[, pozastavit]).
+    Kromě RULES kontroluje i vztah rodič–potomek."""
     name = (name or "").lower()
     parent = (parent or "").lower()
     hits: list = []
+    if parent == "explorer.exe" and name in LAUNCHER_EXES and name != "explorer.exe":
+        verdict = analyze_command(cmdline)
+        if verdict is not None:
+            hits.append(("clickfix", verdict.severity,
+                         f"Spuštěn nebezpečný příkaz vložený do okna Spustit – podvod ClickFix ({verdict.text})",
+                         verdict.severity == HIGH))
+    if browser_debug_theft(name, cmdline, parent):
+        hits.append(("browser_debug", HIGH, "Prohlížeč spuštěn skrytě s ladicím přístupem k vašemu profilu – "
+                                            "typický způsob krádeže hesel a přihlášení (cookies)", True))
     for rule in RULES:
         if rule.process and name not in rule.process:
             continue
@@ -137,7 +166,7 @@ def evaluate(name: str, cmdline: str, parent: str) -> list[Rule | tuple[str, str
 
 
 # Procesy, u kterých má smysl číst příkazovou řádku (ostatní se přeskočí – šetří procesor).
-WATCHED = frozenset(SCRIPT_HOSTS | {p for r in RULES for p in r.process})
+WATCHED = frozenset(SCRIPT_HOSTS | {p for r in RULES for p in r.process} | LAUNCHER_EXES | CHROMIUM)
 
 
 class BehaviorMonitor:
@@ -152,6 +181,9 @@ class BehaviorMonitor:
         self._seen: set[int] = set()
         self._alerted: set[tuple[int, str]] = set()
         self._own = os.getpid()
+        from .credguard import CredentialGuard
+
+        self.creds = CredentialGuard(settings, suspender=suspender)
 
     @property
     def running(self) -> bool:
@@ -192,6 +224,7 @@ class BehaviorMonitor:
                 alerts.append(alert)
                 if self.on_alert:
                     self.on_alert(alert)
+        self.creds.tick()
         return alerts
 
     def _trusted(self, exe: str, cmdline: str) -> bool:
@@ -205,6 +238,11 @@ class BehaviorMonitor:
             p = psutil.Process(pid)
             with p.oneshot():
                 name = p.name()
+                if self.creds.enabled:
+                    try:
+                        self.creds.consider(pid, name, p.exe() or "")
+                    except (psutil.Error, OSError):
+                        pass
                 if name.lower() not in WATCHED and all(r.process for r in RULES):
                     return None  # běžný program – příkazovou řádku nečteme
                 exe = p.exe() or ""
@@ -223,8 +261,8 @@ class BehaviorMonitor:
         if isinstance(first, Rule):
             rule_id, severity, title, suspend = first.id, first.severity, first.title, first.suspend
         else:
-            rule_id, severity, title = first
-            suspend = False
+            rule_id, severity, title = first[:3]
+            suspend = bool(first[3]) if len(first) > 3 else False
         if (pid, rule_id) in self._alerted:
             return None
         self._alerted.add((pid, rule_id))

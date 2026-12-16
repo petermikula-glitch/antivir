@@ -13,7 +13,7 @@ from collections import deque
 from pathlib import Path
 from tkinter import messagebox, ttk
 
-from .. import APP_NAME, __version__, ipc, processes, report, selfupdate, toast, winutil, yara_forge
+from .. import APP_NAME, __version__, ipc, processes, report, selfprotect, selfupdate, toast, winutil, yara_forge
 from ..behavior import BehaviorAlert
 from ..privacy import DEVICES, DEVICES_ACC, DeviceUse
 from ..virustotal import VirusTotal, VTError
@@ -102,7 +102,16 @@ class App:
         engine.devices.on_start = lambda u: self.post(self._on_device_use, u)
         engine.sysguard.on_alert = lambda a: self.post(self._on_sys_alert, a)
         engine.clipboard.guard.on_alert = lambda a: self.post(self._on_clipboard_alert, a)
+        engine.clipboard.guard.check_commands = bool(self.settings.get("clickfix_guard"))
+        engine.behavior.creds.on_alert = lambda a: self.post(self._on_credential_alert, a)
         self._vt: VirusTotal | None = None
+        # Samooprava: záznam relace (pozná neočekávané ukončení) a hlídání štítů.
+        self.session = selfprotect.Session()
+        self._unexpected = self.session.unexpected_end()
+        self.session.start()
+        self._shield_seen: set[str] = set()
+        self._shield_restarts: dict[str, float] = {}
+        root.protocol("WM_SAVE_YOURSELF", lambda: self.session.end("session"))  # odhlášení / vypnutí Windows
 
         # ---------------------------------------------------------- rozvržení
         self.sidebar = tk.Frame(root, bg=SIDEBAR, width=px(220))
@@ -166,6 +175,11 @@ class App:
         root.after(1000, self._ipc_tick)
         root.after(800, self._maybe_wizard)
         root.after(90000, self._maybe_security_score)
+        root.after(30000, self._shield_watchdog)
+        root.after(15000, self._self_protect_setup)
+        root.after(20000, self._check_integrity)
+        if self._unexpected:
+            root.after(4000, self._report_unexpected_end)
         if scan_paths:
             root.after(1200, lambda: self.scan_from_shell(scan_paths))
 
@@ -664,6 +678,17 @@ class App:
             resume(alert.pid)
 
         buttons = [("Ukončit program", kill_it), ("Povolit (důvěřuji)", trust), ("Nechat běžet", let_run)]
+        if alert.rule_id == "clickfix":
+            msg += ("\n\nPříkaz byl vložen do okna Spustit (Win+R) – takto navádějí podvodné stránky „ověřte, "
+                    "že nejste robot“. Program ukončete.")
+        elif alert.rule_id == "browser_debug" and alert.parent_pid and alert.parent.lower() not in (
+                "explorer.exe", "services.exe", "svchost.exe"):
+            def kill_both():
+                kill_it()
+                kill(alert.parent_pid)
+                log.warning("Štít chování: ukončen i rodičovský proces %s (PID %d)", alert.parent,
+                            alert.parent_pid)
+            buttons.insert(0, (f"Ukončit i {alert.parent}", kill_both))
         if alert.severity == "high" or alert.suspended:
             self._alert("Nebezpečné chování programu!", f"{alert.name}: {alert.title}", "Podezřelé chování programu",
                         msg, buttons)
@@ -675,6 +700,12 @@ class App:
     def _on_sys_alert(self, a) -> None:
         from .. import autoruns, hijack
 
+        if a.kind == "runcmd":
+            self._on_run_command(a)
+            return
+        if a.kind == "extension":
+            self._on_extension_alert(a)
+            return
         if a.kind in ("hosts", "proxy", "dns"):
             self.add_event("Hlídač systému", a.title, "Upozornění", a.detail, "suspicious")
             if a.kind == "hosts":
@@ -752,6 +783,9 @@ class App:
             self.add_event("Ochrana schránky", "odkaz", "Upozornění", a.detail, "suspicious")
             self.notify(a.title, a.detail, important=True)
             return
+        if a.kind == "command":
+            self._on_clipboard_command(a)
+            return
         self.add_event("Ochrana schránky", a.process or "?", "Poplach", a.detail, "malware")
 
         def restore():
@@ -772,6 +806,169 @@ class App:
         buttons.append(("Zavřít", None))
         msg = a.detail + (f"\n\nProgram: {a.process} (PID {a.pid})\n{a.exe}" if a.pid else "")
         self._alert(a.title, a.detail[:200], a.title, msg, buttons)
+
+    def _on_clipboard_command(self, a) -> None:
+        """Podvod ClickFix: nebezpečný příkaz ve schránce."""
+        guard = self.engine.clipboard.guard
+        self.add_event("Ochrana schránky", a.process or "příkaz", "Varování", a.detail,
+                       "malware" if a.severity == "high" else "suspicious")
+
+        def clear():
+            ok = self.engine.clipboard.clear()
+            log.info("Schránka s nebezpečným příkazem %s", "vymazána" if ok else "se nepodařilo vymazat")
+
+        if a.severity != "high":
+            self.notify(a.title, "Příkaz ve schránce stahuje program z internetu. Vložte ho jen, pokud "
+                        "víte, odkud pochází.", actions=[("Vymazat schránku", clear)])
+            return
+        msg = (a.detail + "\n\nZkopírovaný příkaz:\n" + a.original[:500].strip()
+               + "\n\nSchránku doporučujeme vymazat. Pokud jste příkaz zkopírovali sami z návodu, kterému "
+               "důvěřujete (např. instalace programu z oficiálních stránek), zvolte „Zkopíroval jsem ho záměrně“.")
+        self._alert(a.title, "Podvodná stránka chce, abyste vložili a spustili příkaz. Nedělejte to.", a.title, msg,
+                    [("Vymazat schránku", clear), ("Zkopíroval jsem ho záměrně", lambda: guard.allow(a.original))])
+
+    def _on_run_command(self, a) -> None:
+        """Nebezpečný příkaz se objevil v historii okna Spustit – uživatel ho už nejspíš spustil."""
+        from .. import clickfix
+
+        cmd = a.data.get("command", "")
+        self.add_event("Hlídač systému", "okno Spustit", "Poplach", a.detail.replace("\n", " "), "malware")
+
+        def stop_all():
+            def work():
+                procs = clickfix.related_processes(cmd)
+                for pid, _name in procs:
+                    kill(pid)
+                clickfix.remove_from_runmru(cmd)
+                return procs
+
+            def done(procs):
+                names = ", ".join(f"{n} ({pid})" for pid, n in procs) or "žádné už neběží"
+                log.warning("ClickFix: ukončeny procesy: %s", names)
+                if messagebox.askyesno(APP_NAME, f"Ukončené procesy: {names}.\n\nSpustit teď Inteligentní "
+                                       "kontrolu? Doporučujeme také změnit hesla uložená v prohlížeči (z jiného, "
+                                       "čistého zařízení) a odhlásit ostatní relace v e-mailu a bankovnictví."):
+                    self.smart_scan()
+
+            self.run_bg(work, done, lambda exc: log.error("ClickFix: %s", exc))
+
+        msg = (a.detail + "\n\nTakový příkaz do okna Spustit (Win+R) vkládají podvodné stránky („ověřte, že "
+               "nejste robot“). Pokud jste ho spustili vy, Antivir ukončí procesy, které ho provádějí, a smaže ho "
+               "z historie, aby se nedal spustit znovu.")
+        self._alert(a.title, "Pravděpodobně podvod ClickFix – ukončete spuštěné příkazy.", a.title, msg,
+                    [("Ukončit spuštěné příkazy", stop_all), ("Zkontroluji sám", None)])
+
+    def _on_extension_alert(self, a) -> None:
+        from .. import hijack
+
+        v = a.data.get("value") or {}
+        risky = bool(v.get("reasons")) or not a.data.get("new", True)
+        self.add_event("Hlídač systému", f"rozšíření {v.get('name', '?')}", "Upozornění",
+                       a.detail.replace("\n", "; "), "suspicious" if risky else "info", count=False)
+        open_page = ("Otevřít správu rozšíření", lambda: hijack.open_extensions_page(v.get("browser", ""),
+                                                                                    v.get("id", "")))
+        if not risky:
+            self.notify(a.title, a.detail.split("\n", 1)[-1][:200], actions=[open_page])
+            return
+        msg = a.detail + ("\n\nPokud jste rozšíření neinstalovali (nebo nevíte, proč potřebuje víc oprávnění), "
+                          "odstraňte ho ve správě rozšíření prohlížeče.")
+        self._alert(a.title, a.detail.split("\n", 1)[0][:200], a.title, msg,
+                    [open_page, ("Prohlížeče a síť", lambda: self.show_page("browser")), ("Je to v pořádku", None)])
+
+    # ---------------------------------------------------- ochrana hesel
+    def _on_credential_alert(self, a) -> None:
+        what = ", ".join(a.what)
+        self.add_event("Ochrana hesel", f"{a.name} (PID {a.pid})", "Pozastaveno" if a.suspended else "Poplach",
+                       f"otevřel {what}: {a.exe}", "malware")
+
+        def kill_q():
+            kill(a.pid)
+            try:
+                self.engine.quarantine.add(a.exe, f"ochrana hesel: neznámý program četl {what}")
+                self.pages["quarantine"].refresh()
+            except OSError as exc:
+                messagebox.showerror(APP_NAME, f"Soubor nelze přesunout do karantény: {exc}")
+
+        def trust():
+            resume(a.pid)
+            trusted = self.settings.get("credential_trusted") or []
+            if a.exe not in trusted:
+                self.settings.set("credential_trusted", trusted + [a.exe])
+
+        msg = (f"Neznámý program sáhl na {what}.\n\nProgram: {a.name} (PID {a.pid})\n{a.exe}\n"
+               f"Podpis: {a.signer or 'nepodepsaný'}\nSoubory:\n" + "\n".join(a.files[:4]) +
+               ("\n\nProgram byl preventivně POZASTAVEN." if a.suspended else "") +
+               "\n\nTakto pracují zloději hesel. Pokud program neznáte, ukončete ho a dejte do karantény; potom "
+               "z jiného zařízení změňte důležitá hesla a odhlaste ostatní relace (e-mail, banka, sociální sítě).")
+        self._alert("Program se pokusil ukrást hesla!", f"{a.name}: {what}", "Ochrana hesel v prohlížeči", msg,
+                    [("Ukončit a dát do karantény", kill_q), ("Povolit (důvěřuji)", trust),
+                     ("Nechat běžet", lambda: resume(a.pid))])
+
+    # ------------------------------------------------------------ samooprava
+    def _report_unexpected_end(self) -> None:
+        prev = self._unexpected or {}
+        when = time.strftime("%d.%m. %H:%M", time.localtime(float(prev.get("start") or time.time())))
+        text = (f"Antivir (spuštěný {when}) byl neočekávaně ukončen. Mohl spadnout, nebo ho ukončil jiný "
+                "program – malware se tak často zbavuje ochrany. Antivir se znovu spustil.")
+        self.add_history("warn", "Samooprava", text)
+        self._alert("Antivir byl neočekávaně ukončen", "Ochrana je znovu zapnutá – doporučujeme kontrolu.",
+                    "Antivir byl neočekávaně ukončen", text + "\n\nDoporučujeme spustit Inteligentní kontrolu.",
+                    [("Spustit inteligentní kontrolu", self.smart_scan), ("Zavřít", None)])
+
+    def _shield_watchdog(self) -> None:
+        """Štít, který spadl (vlákno skončilo chybou), se znovu spustí."""
+        if self._closing:
+            return
+        for name, key in SHIELD_KEYS.items():
+            if not self.settings.get(key):
+                self._shield_seen.discard(name)
+                continue
+            try:
+                running = self.shield_running(name)
+            except Exception:
+                continue
+            if running:
+                self._shield_seen.add(name)
+                continue
+            if name not in self._shield_seen:
+                continue  # štít se na tomto počítači nespouští (např. chybí podpora)
+            last = self._shield_restarts.get(name, 0.0)
+            log.warning("Štít %s neběží – spouštím ho znovu", name)
+            self._start_shield(name)
+            self.add_history("warn", "Samooprava", f"Štít „{name}“ přestal běžet a byl znovu spuštěn.")
+            if time.time() - last > 3600:
+                self.notify("Samooprava", "Jeden ze štítů přestal běžet a byl znovu spuštěn.")
+            self._shield_restarts[name] = time.time()
+        self.refresh_status()
+        self.root.after(60000, self._shield_watchdog)
+
+    def _self_protect_setup(self) -> None:
+        enabled = bool(self.settings.get("self_protect"))
+        self.run_bg(lambda: selfprotect.ensure_task(enabled), lambda _r: None,
+                    lambda exc: log.warning("Hlídací úloha: %s", exc))
+
+    def _check_integrity(self) -> None:
+        from .. import integrity
+
+        if self._closing:
+            return
+        if self.settings.get("integrity_check"):
+            def done(rep):
+                if rep is None or rep.ok:
+                    return
+                text = "Soubory Antiviru byly změněny: " + rep.summary()
+                self.add_history("threat", "Kontrola souborů", text)
+                repo = self.settings.get("update_repo")
+                self._alert("Někdo změnil soubory Antiviru!", "Ochrana může být narušená – přeinstalujte Antivir.",
+                            "Kontrola souborů Antiviru",
+                            text + "\n\nAntivir mohl poškodit malware, který se snaží vyřadit ochranu (nebo "
+                            "nedokončená aktualizace). Stáhněte instalátor znovu a Antivir přeinstalujte; potom "
+                            "spusťte Inteligentní kontrolu.",
+                            [("Stáhnout instalátor", lambda: winutil.open_uri(
+                                f"https://github.com/{repo}/releases/latest")), ("Zavřít", None)])
+
+            self.run_bg(integrity.check_installation, done, lambda exc: log.error("Kontrola souborů: %s", exc))
+        self.root.after(24 * 3600 * 1000, self._check_integrity)
 
     # --------------------------------------------------- skóre zabezpečení
     def set_security_score(self, checks) -> None:
@@ -995,6 +1192,35 @@ class App:
         self.add_event("USB štít", drive, "Kontrola", "připojen nový disk", "info")
         self.notify("USB štít", f"Kontroluji nově připojený disk {drive}")
         self.pages["scan"].start_scan([drive], f"Kontrola disku {drive}", show=False, use_cache=False)
+        if self.settings.get("usb_trap_fix"):
+            from .. import usbtrap
+
+            self.run_bg(lambda: usbtrap.inspect_drive(drive), lambda traps: self._on_usb_traps(drive, traps),
+                        lambda exc: log.error("Kontrola zástupců na %s: %s", drive, exc))
+
+    def _on_usb_traps(self, drive: str, traps) -> None:
+        from .. import usbtrap
+
+        if not traps:
+            return
+        names = "\n".join(f"• {os.path.basename(t.shortcut)} – {t.reason}" for t in traps[:6])
+        self.add_event("USB štít", drive, "Poplach", f"past se zástupci ({len(traps)})", "malware")
+
+        def repair():
+            def done(r):
+                removed, shown = r
+                self.pages["quarantine"].refresh()
+                messagebox.showinfo(APP_NAME, f"Disk {drive} opraven: zástupců do karantény {removed}, "
+                                              f"znovu zobrazených složek a souborů {shown}.")
+            self.run_bg(lambda: usbtrap.fix(drive, traps, self.engine.quarantine), done,
+                        lambda exc: messagebox.showerror(APP_NAME, f"Opravu nelze dokončit: {exc}"))
+
+        msg = (f"Na disku {drive} jsou zástupci, kteří se vydávají za vaše složky nebo spouštějí příkazy:\n{names}"
+               "\n\nTakto se šíří červi z flash disků (např. Raspberry Robin): skryjí vaše soubory a kliknutí na "
+               "„složku“ spustí malware. Na zástupce neklikejte. Oprava je přesune do karantény a skryté "
+               "složky znovu zobrazí – vaše data zůstanou.")
+        self._alert("Flash disk obsahuje past se zástupci!", f"{drive}: {len(traps)} podezřelých zástupců",
+                    "Past se zástupci na flash disku", msg, [("Opravit disk", repair), ("Ponechat", None)])
 
     # ------------------------------------------------------- plán a aktualizace
     def _scheduler_tick(self) -> None:
@@ -1217,7 +1443,7 @@ class App:
                 page.set_app_status(f"Instalaci nelze spustit: {exc}", error=True)
                 return
             self.notify(APP_NAME, f"Instaluji verzi {info.version_text} – Antivir se za chvíli znovu spustí.", True)
-            self.root.after(1500, self.quit)
+            self.root.after(1500, lambda: self.quit("update"))
 
         def error(exc):
             self._app_updating = False
@@ -1273,7 +1499,8 @@ class App:
             self._tray_hint_shown = True
             self.notify(APP_NAME, "Antivir běží dál v oznamovací oblasti a chrání počítač.")
 
-    def quit(self) -> None:
+    def quit(self, reason: str = "user") -> None:
+        self.session.end(reason)
         self._closing = True
         logging.getLogger().removeHandler(self._log_handler)
         self.pages["scan"].cancel()
@@ -1290,8 +1517,11 @@ class App:
         self.root.destroy()
 
 
-def run_gui(minimized: bool = False, scan_paths: list[str] | None = None, uri: str | None = None) -> int:
+def run_gui(minimized: bool = False, scan_paths: list[str] | None = None, uri: str | None = None,
+            watchdog: bool = False) -> int:
     setup_logging()
+    if watchdog and not selfprotect.Session().watchdog_should_start():
+        return 0  # uživatel Antivir sám ukončil, nebo se právě instaluje aktualizace
     if not winutil.acquire_single_instance():
         # Antivir už běží – předáme mu požadavek a skončíme.
         if uri:

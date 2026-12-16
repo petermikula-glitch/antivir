@@ -329,6 +329,29 @@ CHROMIUM_BROWSERS = {
 }
 
 
+EXTENSION_PAGES = {
+    "Google Chrome": ("chrome", "chrome://extensions/"), "Microsoft Edge": ("msedge", "edge://extensions/"),
+    "Brave": ("brave", "brave://extensions/"), "Vivaldi": ("vivaldi", "vivaldi://extensions/"),
+    "Opera": ("opera", "opera://extensions/"), "Firefox": ("firefox", "about:addons"),
+}
+
+
+def open_extensions_page(browser: str, ext_id: str = "") -> bool:
+    """Otevře správu rozšíření v daném prohlížeči (stránky chrome:// nejde otevřít přes výchozí prohlížeč)."""
+    exe, url = EXTENSION_PAGES.get(browser, ("", ""))
+    if not exe or not IS_WINDOWS:
+        return False
+    if ext_id and "://extensions" in url:
+        url += f"?id={ext_id}"
+    import subprocess
+
+    try:
+        subprocess.Popen(["cmd.exe", "/c", "start", "", exe, url], creationflags=0x08000000)
+        return True
+    except OSError:
+        return False
+
+
 def _expand(path: str) -> str:
     return re.sub(r"%([^%]+)%", lambda m: os.environ.get(m.group(1), m.group(0)), path).replace("\\", os.sep)
 

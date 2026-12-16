@@ -91,8 +91,10 @@ class ProtectionPage(Page):
             "Zachytí typické kroky útoků: dokument Office nebo PDF spouští příkazový řádek či PowerShell "
             "(škodlivé makro), zamaskovaný PowerShell stahuje kód z internetu, zneužití systémových nástrojů "
             "(certutil, mshta, regsvr32, rundll32, bitsadmin) a příprava ransomwaru – mazání stínových kopií "
-            "a záloh nebo vypínání Defenderu. Nejnebezpečnější programy se okamžitě pozastaví a Antivir se "
-            "zeptá, co s nimi.")).pack(anchor="w", pady=(0, 8))
+            "a záloh nebo vypínání Defenderu, příkaz vložený do okna Spustit (podvod ClickFix) a krádež "
+            "přihlášení přes ladicí přístup k prohlížeči. Neznámé programy, které sáhnou na uložená hesla, cookies "
+            "nebo peněženky kryptoměn, se zastaví (ochrana hesel). Nejnebezpečnější programy se okamžitě "
+            "pozastaví a Antivir se zeptá, co s nimi.")).pack(anchor="w", pady=(0, 8))
         ttk.Label(tab, text="Povolené programy a příkazy (nebudou hlášeny):").pack(anchor="w")
         self.beh_lb = tk.Listbox(tab, height=5, relief="solid", borderwidth=1)
         self.beh_lb.pack(fill="x", pady=(2, 4))
@@ -132,7 +134,9 @@ class ProtectionPage(Page):
             "weby přes soubor hosts, DNS nebo proxy. Antivir na takovou změnu reaguje hned: nový program po "
             "spuštění (registr, složka Po spuštění), novou službu nebo ovladač zkontroluje, ověří podpis a "
             "nabídne spouštění vypnout. Naplánované úlohy kontroluje každých 10 minut. Změny provedené, když "
-            "Antivir neběžel, ohlásí po jeho spuštění. Programy podepsané známým vydavatelem jen zaznamená.")
+            "Antivir neběžel, ohlásí po jeho spuštění. Programy podepsané známým vydavatelem jen zaznamená. "
+            "Hlídá také nebezpečné příkazy v historii okna Spustit (Win+R) a nová rozšíření prohlížečů nebo "
+            "rozšíření, která při aktualizaci získala nová oprávnění.")
             ).pack(anchor="w", pady=(0, 8))
 
         # ------------------------------------------------- ochrana schránky
@@ -143,7 +147,9 @@ class ProtectionPage(Page):
             "Některý malware hlídá schránku a zkopírované číslo účtu, IBAN nebo adresu kryptoměnové peněženky "
             "okamžitě nahradí svou – peníze pak pošlete útočníkovi. Antivir pozná, když se zkopírovaná adresa "
             "hned změní na jinou, upozorní vás a nabídne vrátit původní. Zkopírované odkazy porovná se seznamem "
-            "nebezpečných webů. Obsah schránky se nikam neodesílá a neukládá.")).pack(anchor="w", pady=(0, 8))
+            "nebezpečných webů. Varuje i před podvodem ClickFix: když podvodná stránka („ověřte, že nejste "
+            "robot“) vloží do schránky příkaz, který stahuje a spouští program, nabídne schránku vymazat. "
+            "Obsah schránky se nikam neodesílá a neukládá.")).pack(anchor="w", pady=(0, 8))
 
         # ---------------------------------------------------------- události
         tab = ttk.Frame(nb, padding=14)
