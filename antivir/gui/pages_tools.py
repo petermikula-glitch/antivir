@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import datetime
 import logging
 import re
 import tkinter as tk
+from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 from .. import APP_NAME, __version__, defender, software_updater, tools, winutil
@@ -419,12 +421,15 @@ class SettingsPage(Page):
         nb.add(left, text="Detekce")
         right = ttk.Frame(nb, padding=14)
         nb.add(right, text="Plánování, VirusTotal a další")
+        extra = ttk.Frame(nb, padding=14)
+        nb.add(extra, text="Záloha a průvodce")
 
         ttk.Label(left, text="Detekce", font=(FONT, 11, "bold")).pack(anchor="w", pady=(0, 4))
         check(left, "auto_quarantine", "Škodlivé soubory automaticky přesunout do karantény")
         check(left, "use_heuristics", "Heuristická analýza (podvodné názvy, podezřelé skripty)")
         check(left, "use_yara", "Detekce pomocí YARA pravidel")
-        check(left, "scan_archives", "Kontrolovat obsah ZIP archivů")
+        check(left, "scan_archives", "Kontrolovat obsah archivů a obrazů disku (ZIP, 7z, RAR, ISO, IMG)")
+        check(left, "scan_macros", "Rozebírat makra v dokumentech Office (Word, Excel, PowerPoint)")
         check(left, "scan_only_risky", "Skenovat jen rizikové typy souborů (rychlejší)")
         check(left, "defender_realtime", "Souborový štít ověřuje programy i Microsoft Defenderem")
         check(left, "defender_on_scan", "Skenování ověřuje programy i Defenderem (pomalé)")
@@ -500,6 +505,57 @@ class SettingsPage(Page):
             self.ctx_var = tk.BooleanVar(value=winutil.get_context_menu())
             ttk.Checkbutton(right, text="„Skenovat Antivirem“ v nabídce pravého tlačítka myši",
                             variable=self.ctx_var, command=self._toggle_ctx).pack(anchor="w", pady=2)
+
+        ttk.Label(extra, text="Záloha nastavení", font=(FONT, 11, "bold")).pack(anchor="w", pady=(0, 4))
+        ttk.Label(extra, style="Sub.TLabel", wraplength=760, text=(
+            "Uloží nastavení, výjimky, důvěryhodné programy a zařízení do souboru JSON – hodí se při přeinstalaci "
+            "Windows nebo pro další počítač. Karanténa ani historie se nezálohují.")).pack(anchor="w")
+        row = ttk.Frame(extra)
+        row.pack(anchor="w", pady=8)
+        ttk.Button(row, text="Zálohovat nastavení…", command=self._backup).pack(side="left")
+        ttk.Button(row, text="Obnovit nastavení…", command=self._restore).pack(side="left", padx=6)
+        ttk.Label(extra, text="Průvodce nastavením", font=(FONT, 11, "bold")).pack(anchor="w", pady=(16, 4))
+        ttk.Label(extra, style="Sub.TLabel", wraplength=760, text=(
+            "Provede zadáním klíče pro databázi virů, klíče VirusTotal a doporučeného nastavení.")).pack(anchor="w")
+        ttk.Button(extra, text="Spustit průvodce nastavením…", command=app.open_wizard).pack(anchor="w", pady=8)
+
+    def _backup(self) -> None:
+        from .. import settings_backup
+
+        secrets = messagebox.askyesnocancel(
+            APP_NAME, "Přidat do zálohy i klíče (Auth-Key, VirusTotal, token GitHubu)?\n\n"
+                      "Klíče budou v souboru čitelné – zálohu pak uchovávejte v bezpečí a nikomu neposílejte.")
+        if secrets is None:
+            return
+        path = filedialog.asksaveasfilename(title="Uložit zálohu nastavení", defaultextension=".json",
+                                            initialfile=f"antivir-nastaveni-{datetime.date.today():%Y-%m-%d}.json",
+                                            filetypes=[("Záloha nastavení", "*.json")])
+        if not path:
+            return
+        try:
+            count = settings_backup.save(self.app.settings, Path(path), include_secrets=secrets)
+        except OSError as exc:
+            messagebox.showerror(APP_NAME, f"Zálohu nelze uložit: {exc}")
+            return
+        messagebox.showinfo(APP_NAME, f"Uloženo {count} položek nastavení do\n{path}")
+
+    def _restore(self) -> None:
+        from .. import settings_backup
+
+        path = filedialog.askopenfilename(title="Obnovit nastavení ze zálohy",
+                                          filetypes=[("Záloha nastavení", "*.json"), ("Všechny soubory", "*.*")])
+        if not path:
+            return
+        try:
+            changed, skipped = settings_backup.restore(self.app.settings, Path(path))
+        except (OSError, ValueError) as exc:
+            messagebox.showerror(APP_NAME, f"Nastavení nelze obnovit: {exc}")
+            return
+        self.app.apply_restored_settings(changed)
+        msg = f"Obnoveno {len(changed)} změněných položek." if changed else "Nastavení je stejné jako v záloze."
+        if skipped:
+            msg += f"\nPřeskočeno {len(skipped)} neznámých nebo neplatných položek."
+        messagebox.showinfo(APP_NAME, msg + "\n\nNěkteré změny (např. vzhled) se projeví po novém spuštění.")
 
     def _save_size(self) -> None:
         try:

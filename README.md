@@ -18,6 +18,8 @@ Jednoduchý antivirový program pro Windows s grafickým rozhraním v češtině
 | **Síťový štít** | Hlídá síťová spojení všech programů. Upozorní na komunikaci se známými řídicími servery malwaru (Feodo Tracker, ThreatFox) a na navštívené nebezpečné domény (URLhaus). Nabídne program ukončit nebo adresu zablokovat ve Windows Firewallu. |
 | **USB štít** | Po připojení flash disku nebo paměťové karty ho automaticky zkontroluje, včetně škodlivých souborů `autorun.inf`. |
 | **Štít chování** | Sleduje nově spuštěné programy: dokument Office/PDF spouštějící PowerShell (škodlivé makro), zamaskovaný PowerShell stahující kód, zneužití certutil/mshta/regsvr32/rundll32/bitsadmin, mazání stínových kopií a záloh, vypínání Defenderu, krádež hesel z LSASS. Nejnebezpečnější programy hned pozastaví. |
+| **Hlídač systému** | Okamžitě pozná, když se nový program zapíše do automatického spuštění (registr, složka Po spuštění), přibude služba nebo ovladač, naplánovaná úloha (kontrola každých 10 minut), nebo se změní soubor hosts, proxy či DNS servery. Neznámý program hned zkontroluje a nabídne vypnout jeho spuštění a karanténu. |
+| **Ochrana schránky** | Pozná, když malware hned po zkopírování podvrhne číslo účtu, IBAN nebo adresu kryptoměnové peněženky, nabídne vrátit původní obsah a program ukončit. Upozorní i na zkopírovaný nebezpečný odkaz. Obsah schránky se nikam neodesílá. |
 | **Kamera a mikrofon** | Upozorní, když kameru nebo mikrofon zapne neznámá aplikace (běžné prohlížeče a aplikace pro videohovory jen zaznamená), nabídne ji ukončit nebo zařízení zakázat všem aplikacím. Ukáže, které aplikace kameru a mikrofon kdy použily. |
 
 ### Detekce
@@ -31,7 +33,8 @@ Jednoduchý antivirový program pro Windows s grafickým rozhraním v češtině
 | **Rychlé opakované skeny** | Nezměněné soubory se při dalším skenu nečtou – jejich otisk se jen porovná s aktuální databází. |
 | **Heuristika** | Dvojité přípony (`faktura.pdf.exe`), skryté přípony (RTLO), podezřelé skripty PowerShell/VBS/BAT. |
 | **Microsoft Defender** | Programy nalezené souborovým štítem ověří i Defenderem (druhý názor). |
-| **Archivy ZIP** | Kontroluje i soubory uvnitř ZIP archivů. |
+| **Archivy a obrazy disku** | Kontroluje i soubory uvnitř archivů ZIP, 7z a RAR (RAR pomocí `tar.exe` z Windows 10/11) a obrazů disku ISO/IMG, včetně vnořených archivů. Obraz disku se zástupcem nebo skriptem označí jako podezřelý. U archivů s heslem zkontroluje aspoň názvy souborů. |
+| **Makra v Office** | Rozebere makra VBA a Excel 4.0 v dokumentech Word, Excel a PowerPoint (oletools). Makro, které se samo spouští a stahuje nebo spouští programy, označí jako škodlivé; pozná i skrytý upravený kód (VBA stomping). |
 
 ### Microsoft Defender
 
@@ -75,6 +78,9 @@ za zbytečné až rizikové.
 | **Režim nerušit** | Při hrách, filmech a prezentacích na celou obrazovku nezobrazuje běžná oznámení. |
 | **Oznámení Windows** | Nativní oznámení s tlačítky (Do karantény, Ukončit program, Nainstalovat…). |
 | **Tmavý vzhled** | Podle nastavení Windows, nebo ručně v Nastavení. |
+| **Skóre zabezpečení** | Na Přehledu číslo 0–100 podle kontroly zabezpečení s radou, co nejvíc pomůže (přepočítá se jednou denně). |
+| **Průvodce nastavením** | Při prvním spuštění provede zadáním Auth-Key, klíče VirusTotal a doporučeného nastavení (znovu v Nastavení → Záloha a průvodce). |
+| **Záloha nastavení** | Nastavení, výjimky a důvěryhodné programy do souboru JSON a zpět (např. po přeinstalaci Windows); klíče jen na přání. |
 | **Diagnostika** | Protokol → Uložit diagnostiku: protokol, historie a nastavení bez hesel a klíčů v jednom ZIP souboru. |
 | **Karanténa** | Zakódované soubory, které nejdou spustit; lze je obnovit nebo smazat. |
 | **Historie událostí** | Všechny zásahy štítů, výsledky čištění a varování se ukládají a zůstávají i po restartu. |
@@ -142,6 +148,11 @@ Antivir (i Defender) by ho měl okamžitě zachytit.
 - Ochrana kamery a mikrofonu vychází ze záznamů Windows o použití zařízení (stejné, jaké ukazuje
   ikona v oznamovací oblasti); na jejich změnu reaguje okamžitě, ale nezabrání prvnímu snímku.
   Aplikace, které obcházejí systémové rozhraní (ovladače), neuvidí.
+- Hlídač systému a ochrana schránky reagují až na provedenou změnu – zápis do registru nebo
+  podvržení schránky nezabrání, jen ho hned ohlásí a nabídnou nápravu. Naplánované úlohy se
+  kontrolují každých 10 minut.
+- Archivy RAR se čtou nástrojem `tar.exe` z Windows 10 (1803+) a 11; novější formáty RAR, které
+  neumí, se přeskočí.
 - Kontrola domácí sítě jen zkouší připojení na běžné porty; nehledá zranitelnosti firmwaru.
   Používejte ji jen ve vlastní síti.
 - Bezplatný klíč VirusTotal je jen pro osobní nekomerční použití (4 dotazy za minutu, 500 denně).
@@ -176,7 +187,12 @@ Ručně lze vydat i dál přes **Releases → Draft a new release** (tag musí o
 
 ```
 antivir/
-  scanner.py      skenovací jádro (signatury + YARA + heuristika + Defender, ZIP)
+  scanner.py      skenovací jádro (signatury + YARA + heuristika + makra + Defender, archivy)
+  archives.py     čtení archivů ZIP, 7z, RAR a obrazů disku ISO/IMG
+  macros.py       rozbor maker VBA/XLM v dokumentech Office (oletools)
+  clipboard.py    ochrana schránky (podvržené účty a adresy, nebezpečné odkazy)
+  sysguard.py     hlídač systému (spouštění, služby, úlohy, hosts, DNS, proxy)
+  settings_backup.py záloha a obnovení nastavení
   signatures.py   databáze otisků v SQLite
   updater.py      stahování signatur z MalwareBazaar
   heuristics.py   heuristická pravidla

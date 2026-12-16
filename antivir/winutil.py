@@ -399,10 +399,14 @@ class RegistryWatcher:
     Musí se vytvořit i používat ve stejném vlákně (Windows ruší sledování při ukončení vlákna)."""
 
     KEY_NOTIFY = 0x0010
+    KEY_WOW64_64KEY = 0x0100
     NOTIFY_FLAGS = 0x00000001 | 0x00000004  # REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET
     HKCU = 0x80000001
+    HKLM = 0x80000002
 
-    def __init__(self, subkeys: list[str]):
+    def __init__(self, subkeys: list):
+        """`subkeys` = cesty v HKCU, nebo (hive, cesta[, podklíče]) – hive "HKLM"/"HKCU"; podklíče=False
+        sleduje jen klíč samotný (ne celý strom pod ním)."""
         if not IS_WINDOWS:
             raise OSError("jen Windows")
         import ctypes
@@ -422,10 +426,15 @@ class RegistryWatcher:
         k32.CloseHandle.argtypes = [wintypes.HANDLE]
         self._adv, self._k32 = adv, k32
         self._keys = []
-        for sub in subkeys:
+        for item in subkeys:
+            item = item if isinstance(item, tuple) else ("HKCU", item)
+            hive, sub = item[0], item[1]
+            tree = bool(item[2]) if len(item) > 2 else True
+            root = self.HKLM if hive == "HKLM" else self.HKCU
             hkey = wintypes.HKEY()
-            if adv.RegOpenKeyExW(wintypes.HKEY(self.HKCU), sub, 0, self.KEY_NOTIFY, ctypes.byref(hkey)) == 0:
-                self._keys.append(hkey)
+            if adv.RegOpenKeyExW(wintypes.HKEY(root), sub, 0, self.KEY_NOTIFY | self.KEY_WOW64_64KEY,
+                                 ctypes.byref(hkey)) == 0:
+                self._keys.append((hkey, tree))
         if not self._keys:
             raise OSError("žádný klíč nelze sledovat")
         self._event = k32.CreateEventW(None, True, False, None)
@@ -436,8 +445,8 @@ class RegistryWatcher:
 
     def _arm(self) -> None:
         self._k32.ResetEvent(self._event)
-        for hkey in self._keys:
-            if self._adv.RegNotifyChangeKeyValue(hkey, True, self.NOTIFY_FLAGS, self._event, True) != 0:
+        for hkey, tree in self._keys:
+            if self._adv.RegNotifyChangeKeyValue(hkey, tree, self.NOTIFY_FLAGS, self._event, True) != 0:
                 raise OSError("RegNotifyChangeKeyValue selhalo")
 
     def wait(self, timeout: float) -> bool:
@@ -451,7 +460,7 @@ class RegistryWatcher:
         raise OSError(f"WaitForSingleObject: {rc}")
 
     def close(self) -> None:
-        for hkey in self._keys:
+        for hkey, _tree in self._keys:
             try:
                 self._adv.RegCloseKey(hkey)
             except Exception:
