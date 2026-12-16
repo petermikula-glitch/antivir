@@ -354,6 +354,93 @@ class Page(ttk.Frame):
         pass
 
 
+class ScrollArea(ttk.Frame):
+    """Svisle posouvatelný obsah (`body`); posuvník se ukáže, jen když se obsah do okna nevejde."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.canvas = tk.Canvas(self, bg=BG, highlightthickness=0, borderwidth=0)
+        self.bar = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
+        self.body = ttk.Frame(self.canvas)
+        self._win = self.canvas.create_window(0, 0, window=self.body, anchor="nw")
+        self.canvas.configure(yscrollcommand=self.bar.set)
+        self.canvas.pack(side="left", fill="both", expand=True)
+        self.body.bind("<Configure>", lambda e: self._update())
+        self.canvas.bind("<Configure>", self._resize)
+        self.bind_all("<MouseWheel>", self._wheel, add="+")
+
+    def _resize(self, event) -> None:
+        self.canvas.itemconfigure(self._win, width=event.width)
+        self._update()
+
+    def needs_scroll(self) -> bool:
+        return self.body.winfo_reqheight() > self.canvas.winfo_height() + 1
+
+    def _update(self) -> None:
+        self.canvas.configure(scrollregion=(0, 0, self.canvas.winfo_width(), self.body.winfo_reqheight()))
+        need = self.needs_scroll()
+        if need and not self.bar.winfo_ismapped():
+            self.bar.pack(side="right", fill="y", before=self.canvas)
+        elif not need and self.bar.winfo_ismapped():
+            self.bar.pack_forget()
+            self.canvas.yview_moveto(0)
+
+    def _wheel(self, event) -> None:
+        if not self.bar.winfo_ismapped():
+            return
+        try:
+            under = self.winfo_containing(event.x_root, event.y_root)
+        except (tk.TclError, KeyError):
+            return
+        if under is None or not str(under).startswith(str(self)):
+            return
+        if isinstance(under, (ttk.Treeview, tk.Text, tk.Listbox)):
+            return  # tabulky a seznamy se posouvají samy
+        step = -1 if event.delta > 0 else 1
+        self.canvas.yview_scroll(step * max(1, abs(event.delta) // 120) * 3, "units")
+
+
+def draw_score_ring(canvas: tk.Canvas, value: int | None, size: int, color: str) -> None:
+    """Kruhový ukazatel skóre zabezpečení 0–100 (None = zatím nezjištěno)."""
+    canvas.delete("all")
+    w = max(4, size // 9)
+    pad = w // 2 + 2
+    canvas.create_oval(pad, pad, size - pad, size - pad, outline=BORDER, width=w)
+    if value is not None and value > 0:
+        extent = -359.9 * max(0, min(100, value)) / 100
+        canvas.create_arc(pad, pad, size - pad, size - pad, start=90, extent=extent, style="arc",
+                          outline=color, width=w)
+    canvas.create_text(size // 2, size // 2, text="?" if value is None else str(value),
+                       fill=color if value is not None else GRAY, font=(FONT, max(10, size // 5), "bold"))
+
+
+def draw_activity_chart(canvas: tk.Canvas, days: list[tuple[str, int, int]], width: int, height: int) -> None:
+    """Sloupcový graf zachycených hrozeb (červeně) a upozornění (oranžově) po dnech."""
+    canvas.delete("all")
+    if not days or width < 40:
+        return
+    label_h = px(14)
+    chart_h = height - label_h
+    gap = max(1, px(2))
+    bar_w = max(2, (width - gap * (len(days) - 1)) / len(days))
+    top = max(1, max(t + w for _, t, w in days))
+    for i, (_day, threats, warns) in enumerate(days):
+        x0 = i * (bar_w + gap)
+        x1 = x0 + bar_w
+        y = chart_h
+        if threats + warns == 0:
+            canvas.create_rectangle(x0, chart_h - px(2), x1, chart_h, fill=BORDER, outline="")
+            continue
+        for count, color in ((threats, RED), (warns, ORANGE)):
+            if count:
+                h = max(px(3), (chart_h - px(4)) * count / top)
+                canvas.create_rectangle(x0, y - h, x1, y, fill=color, outline="")
+                y -= h
+    font = (FONT, 8)
+    canvas.create_text(0, height, text=days[0][0], anchor="sw", fill=GRAY, font=font)
+    canvas.create_text(width, height, text="dnes", anchor="se", fill=GRAY, font=font)
+
+
 class ActionDialog:
     """Výrazné okno s poplachem a tlačítky akcí (zobrazí se i při skrytém hlavním okně)."""
 

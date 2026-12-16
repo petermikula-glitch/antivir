@@ -167,6 +167,7 @@ def gather(app_updates: list | None = None) -> dict:
     data["sac"] = _reg_dword("HKLM", control + r"\CI\Policy", "VerifiedAndReputablePolicyState")
     data["backup"] = backup_status()
     data["vuln_drivers"] = _vulnerable_drivers()
+    data["scripts"] = _script_status()
     data["wifi"] = _wifi()
     if app_updates is None:
         try:
@@ -188,6 +189,16 @@ def _vulnerable_drivers() -> list[dict] | None:
         return [{"name": h.name, "path": h.path, "service": h.service, "category": h.category}
                 for h in drivers.check_installed(dlist)]
     except Exception:
+        return None
+
+
+def _script_status() -> dict | None:
+    try:
+        from . import hardening
+
+        return hardening.script_status() or None
+    except Exception as exc:
+        log.debug("Přidružení skriptů nelze zjistit: %s", exc)
         return None
 
 
@@ -421,6 +432,21 @@ def evaluate(data: dict) -> list[Check]:
         checks.append(Check("vuln_drivers", "Zneužitelné ovladače", OK,
                             "Žádný nainstalovaný ovladač není na seznamu zneužívaných (LOLDrivers)."))
 
+    # Skripty z příloh (ClickFix, falešné aktualizace přes mshta)
+    scripts = data.get("scripts")
+    if isinstance(scripts, dict) and scripts:
+        running = [ext for ext, run in scripts.items() if run]
+        if running:
+            checks.append(Check("scripts", "Spouštění skriptů dvojklikem", WARN,
+                                f"Soubory {', '.join(running)} se po dvojkliku spustí. Takové skripty běžně "
+                                "nepotřebujete, ale útočníci je posílají v přílohách a falešné „aktualizace "
+                                "Windows“ přes ně spouštějí malware. Doporučujeme je otevírat v Poznámkovém "
+                                "bloku (vrátit lze v Nastavení → Rozšířená ochrana).",
+                                "Otevírat v Poznámkovém bloku"))
+        else:
+            checks.append(Check("scripts", "Spouštění skriptů dvojklikem", OK,
+                                "Skripty (.hta, .js, .vbs, .wsf) se po dvojkliku jen otevřou v Poznámkovém bloku."))
+
     # Zastaralé aplikace
     updates = data.get("updates")
     if updates:
@@ -490,6 +516,11 @@ def fix(check_id: str) -> bool:
     if check_id in SETTINGS_URI and check_id != "firewall":
         winutil.open_uri(SETTINGS_URI[check_id])
         return True
+    if check_id == "scripts":
+        from . import hardening
+
+        hardening.protect_scripts()
+        return hardening.scripts_protected() is not False
     if check_id == "uac":
         subprocess.Popen(["UserAccountControlSettings.exe"])
         return True

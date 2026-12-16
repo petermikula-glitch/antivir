@@ -1,3 +1,27 @@
+## Antivir 1.9.0
+
+Zaměřeno na to, čím se Windows napadají v roce 2026 nejčastěji – podvodné přílohy a podvod ClickFix – a na přehlednost.
+
+**Podvodné přílohy SVG a HTML**
+- Obrázky SVG a stránky HTML v e-mailu jsou dnes jedna z nejčastějších podvodných příloh: po otevření přesměrují na falešné přihlášení (Microsoft 365, banka, dopravce), ukážou formulář na heslo, nebo samy „vyrobí“ a stáhnou škodlivý soubor (HTML smuggling).
+- Antivir je pozná při skenování i souborovým štítem v přílohách a stažených souborech – i když mají nevinnou příponu (.txt) nebo jsou v archivu ZIP. U nálezu tlačítko **Proč?** vysvětlí, co v souboru je.
+
+**Zpevnění proti podvodu ClickFix**
+- Kontrola zabezpečení nabídne jedním kliknutím, aby se skripty .hta, .js, .vbs a .wsf po dvojkliku jen otevřely v Poznámkovém bloku místo spuštění (falešné „aktualizace Windows“ spouštějí malware právě přes ně).
+- V Nastavení → Rozšířená ochrana lze vypnout okno Spustit (Win+R), do kterého ClickFix navádí vložit příkaz. Obojí platí jen pro váš účet a jde vrátit.
+
+**Šetrný režim**
+- Plánovaný sken počká, až bude notebook na nabíječce a počítač se 3 minuty nepoužívá (nejdéle den, resp. 2 hodiny). Údržba a aktualizace aplikací na baterii neběží. Vypíná se v Nastavení.
+
+**Historie událostí**
+- Ochrana → Události: filtr hrozby / upozornění / informace, období (dnes, 7 dní, 30 dní, vše), hledání a export do CSV pro Excel.
+
+**Živější Přehled**
+- Kruhový ukazatel skóre zabezpečení s radou, co pomůže nejvíc, a graf zachycených hrozeb a upozornění za posledních 30 dní (kliknutím otevřete historii).
+- Na malé obrazovce nebo při velkém zvětšení se Přehled posouvá, nic se neořízne.
+
+Instalace: stáhněte `Antivir-Setup-1.9.0.exe` níže. Nainstalované verze od 1.2.0 se aktualizují samy.
+
 ## Antivir 1.8.0
 
 Rychlejší, srozumitelnější a hezčí – a s ochranou proti útokům přes zranitelné ovladače.

@@ -66,6 +66,11 @@ def _reason(engine: str, name: str) -> tuple[str, str]:
         return LIKELY, (f"Soubor obsahuje vzorce (řetězce a kód) typické pro „{name}“. Pravidla YARA poznají "
                         f"i nové varianty známého malwaru; výjimečně se trefí i do neškodného nástroje, "
                         f"který obsahuje podobný kód.{inside}")
+    if engine == "phishing":
+        return LIKELY, (f"{name}. Takové přílohy po otevření ukážou falešné přihlášení (Microsoft 365, banka, "
+                        "dopravce…) nebo stáhnou malware. Obrázek ani dokument přitom skript nepotřebuje. "
+                        "Přílohu neotvírejte, a pokud jste do ní už zadali heslo, hned ho změňte."
+                        f"{inside}")
     if engine == "paměť":
         return LIKELY, (f"{name}. V paměti běžícího programu se našly vzorce malwaru – může jít o malware, "
                         "který žije jen v paměti, ale i o cizí data, která program zrovna zpracovává.")
@@ -98,7 +103,7 @@ def explain(description: str, in_quarantine: bool = False) -> Explanation:
             certainty, "Soubor je podezřelý")
         advice = {
             SURE: "Doporučujeme: soubor smazat natrvalo. Obnovte ho jen, pokud víte jistě, že jde o omyl.",
-            LIKELY: "Doporučujeme: ponechat v karanténě. Pokud program znáte a důvěřujete mu, obnovte ho volbou "
+            LIKELY: "Doporučujeme: ponechat v karanténě. Pokud soubor znáte a důvěřujete mu, obnovte ho volbou "
                     "„Obnovit a už nehlásit“.",
         }.get(certainty, "Pokud soubor znáte a důvěřujete mu, obnovte ho volbou „Obnovit a už nehlásit“; jinak "
                          "ho ponechte v karanténě.")

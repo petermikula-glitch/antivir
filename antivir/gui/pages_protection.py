@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from .. import APP_NAME, privacy, security_check
+from .. import APP_NAME, history, privacy, security_check
 from ..config import IS_WINDOWS
 from .common import BORDER, GRAY, GREEN, RED, Page, folder_list, make_tree
+
+EVENT_LEVELS = [("all", "Vše"), ("threats", "Hrozby"), ("warnings", "Upozornění"), ("info", "Informace")]
+EVENT_PERIODS = [(1, "Dnes"), (7, "Posledních 7 dní"), (30, "Posledních 30 dní"), (None, "Celá historie")]
+MAX_EVENT_ROWS = 2000
 
 
 class ProtectionPage(Page):
@@ -155,14 +160,32 @@ class ProtectionPage(Page):
         # ---------------------------------------------------------- události
         tab = ttk.Frame(nb, padding=14)
         nb.add(tab, text="Události")
+        self.events_tab = tab
         bar = ttk.Frame(tab)
         bar.pack(fill="x")
-        ttk.Label(bar, style="Sub.TLabel", text="Historie se ukládá a zůstává i po restartu počítače.").pack(side="left")
+        # tlačítka vpravo se balí první, aby je úzké okno neschovalo
         ttk.Button(bar, text="Vymazat historii", command=self._clear_history).pack(side="right")
-        self.events = make_tree(tab, [("time", "Čas", 110), ("shield", "Štít", 120), ("obj", "Objekt", 260),
-                                      ("action", "Akce", 110), ("detail", "Podrobnosti", 330)])
-        for ev in list(app.events):
-            self.add_event(ev, top=False)
+        ttk.Button(bar, text="Exportovat…", command=self._export_events).pack(side="right", padx=6)
+        ttk.Label(bar, text="Zobrazit:").pack(side="left")
+        self.ev_level = ttk.Combobox(bar, state="readonly", width=12, values=[x[1] for x in EVENT_LEVELS])
+        self.ev_level.current(0)
+        self.ev_level.pack(side="left", padx=(4, 8))
+        self.ev_period = ttk.Combobox(bar, state="readonly", width=14, values=[x[1] for x in EVENT_PERIODS])
+        self.ev_period.current(len(EVENT_PERIODS) - 1)
+        self.ev_period.pack(side="left", padx=(0, 8))
+        ttk.Label(bar, text="Hledat:").pack(side="left")
+        self.ev_query = tk.StringVar()
+        ttk.Entry(bar, textvariable=self.ev_query, width=18).pack(side="left", padx=4, fill="x", expand=True)
+        for combo in (self.ev_level, self.ev_period):
+            combo.bind("<<ComboboxSelected>>", lambda e: self.reload_events())
+        self._ev_after = None
+        self.ev_query.trace_add("write", lambda *_: self._schedule_reload())
+        self.events = make_tree(tab, [("time", "Čas", 120), ("shield", "Štít", 120), ("obj", "Objekt", 250),
+                                      ("action", "Akce", 100), ("detail", "Podrobnosti", 330)])
+        self.ev_count = ttk.Label(tab, style="Sub.TLabel", text="")
+        self.ev_count.pack(anchor="w")
+        self._shown: list = []
+        self.reload_events()
 
     def on_show(self):
         self.refresh()
@@ -218,9 +241,76 @@ class ProtectionPage(Page):
         for t in self.app.settings.get("ransomware_trusted"):
             self.trusted_lb.insert("end", t)
 
+    # ------------------------------------------------------------- události
+    def _filtered(self, events: list) -> list:
+        level = EVENT_LEVELS[max(0, self.ev_level.current())][0]
+        days = EVENT_PERIODS[max(0, self.ev_period.current())][0]
+        since = None
+        if days is not None:
+            start = time.localtime()
+            midnight = time.mktime((start.tm_year, start.tm_mon, start.tm_mday, 0, 0, 0, 0, 0, -1))
+            since = midnight - (days - 1) * 86400
+        return history.filter_events(events, level, since, self.ev_query.get())
+
+    def show_events(self, days: int | None = None, level: str = "all") -> None:
+        """Přepne na kartu Události s daným filtrem (z grafu v Přehledu)."""
+        self.nb.select(self.events_tab)
+        self.ev_period.current([p[0] for p in EVENT_PERIODS].index(days))
+        self.ev_level.current([x[0] for x in EVENT_LEVELS].index(level))
+        self.ev_query.set("")
+        self.reload_events()
+
+    def _schedule_reload(self) -> None:
+        if self._ev_after is not None:
+            self.after_cancel(self._ev_after)
+        self._ev_after = self.after(250, self.reload_events)
+
+    def reload_events(self) -> None:
+        self._ev_after = None
+        events = self._filtered(self.app.history.recent(history.KEEP_LINES))
+        events.reverse()  # nejnovější nahoře
+        self._shown = events
+        self.events.delete(*self.events.get_children())
+        for ev in events[:MAX_EVENT_ROWS]:
+            self._insert_event(ev, top=False)
+        self._update_count()
+
+    def _insert_event(self, ev, top: bool = True) -> None:
+        when = time.strftime("%d.%m.%Y %H:%M", time.localtime(ev.time))
+        self.events.insert("", 0 if top else "end", values=(when, ev.source, ev.obj, ev.action, ev.text),
+                           tags=(ev.level,))
+
+    def _update_count(self) -> None:
+        n = len(self._shown)
+        more = f" (zobrazeno posledních {MAX_EVENT_ROWS})" if n > MAX_EVENT_ROWS else ""
+        self.ev_count.configure(text=f"Událostí: {n}{more}. Historie se ukládá a zůstává i po restartu počítače.")
+
     def add_event(self, ev, top: bool = True) -> None:
-        t, shield, obj, action, detail, tag = ev
-        self.events.insert("", 0 if top else "end", values=(t, shield, obj, action, detail), tags=(tag,))
+        """Nová událost (n-tice z App.add_event) – zobrazí se, pokud odpovídá filtru."""
+        _t, shield, obj, action, detail, tag = ev
+        event = history.Event(time.time(), tag, shield, detail, obj, action)
+        if self._filtered([event]):
+            self._shown.insert(0, event)
+            self._insert_event(event)
+            self._update_count()
+
+    def _export_events(self) -> None:
+        from tkinter import filedialog
+
+        if not self._shown:
+            messagebox.showinfo(APP_NAME, "Žádné události k exportu (zkontrolujte filtr).")
+            return
+        path = filedialog.asksaveasfilename(title="Exportovat události", defaultextension=".csv",
+                                            initialfile=f"antivir-udalosti-{time.strftime('%Y-%m-%d')}.csv",
+                                            filetypes=[("CSV (Excel)", "*.csv")])
+        if not path:
+            return
+        try:
+            n = history.export_csv(list(reversed(self._shown)), path)
+        except OSError as exc:
+            messagebox.showerror(APP_NAME, f"Export se nepodařil: {exc}")
+            return
+        messagebox.showinfo(APP_NAME, f"Uloženo {n} událostí do souboru\n{path}")
 
     def _remove_beh(self) -> None:
         for idx in reversed(self.beh_lb.curselection()):
@@ -231,7 +321,7 @@ class ProtectionPage(Page):
         if messagebox.askyesno(APP_NAME, "Smazat celou historii událostí?"):
             self.app.history.clear()
             self.app.events.clear()
-            self.events.delete(*self.events.get_children())
+            self.reload_events()
 
     # -------------------------------------------------------------- změny
     def _set_watch(self, folders):

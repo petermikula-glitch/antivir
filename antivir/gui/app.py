@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import logging
 import os
 import queue
@@ -12,7 +13,7 @@ from collections import deque
 from pathlib import Path
 from tkinter import messagebox, ttk
 
-from .. import APP_NAME, __version__, ipc, processes, report, selfprotect, selfupdate, toast, winutil, yara_forge
+from .. import APP_NAME, __version__, ipc, power, processes, report, selfprotect, selfupdate, toast, winutil, yara_forge
 from ..behavior import BehaviorAlert
 from ..privacy import DEVICES, DEVICES_ACC, DeviceUse
 from ..virustotal import VirusTotal, VTError
@@ -22,7 +23,7 @@ from ..history import EventHistory
 from ..netshield import NetAlert, block_ip_firewall
 from ..ransomware import RansomwareAlert, kill, resume
 from ..realtime import RealtimeEvent
-from ..tools import UsbGuard, scheduled_scan_due
+from ..tools import UsbGuard, last_slot, scheduled_scan_due
 from .common import FONT, GREEN, ORANGE, RED, SIDEBAR, SIDEBAR_ACTIVE, SIDEBAR_FG, ActionDialog, apply_scaling, px, setup_styles
 
 log = logging.getLogger(__name__)
@@ -66,6 +67,7 @@ class App:
         self._tray_hint_shown = False
         self._updating = False
         self.events: deque = deque(maxlen=500)
+        self.scan_postponed: str | None = None  # důvod odložení plánovaného skenu (šetrný režim)
         self.history = EventHistory()
         tag_of = {"warn": "suspicious"}
         for ev in reversed(self.history.recent(500)):
@@ -1266,13 +1268,33 @@ class App:
         if self._closing:
             return
         s = self.settings
+        try:
+            self._scheduler_round(s)
+        except Exception:
+            log.exception("Plánovač selhal")
+        self.root.after(60000, self._scheduler_tick)
+
+    def _scheduler_round(self, s) -> None:
+        battery = power.on_battery() if s.get("power_saver") else False
+        postponed = None
         if scheduled_scan_due(s.get("scheduled_scan"), int(s.get("scheduled_day")), s.get("scheduled_time"),
                               s.get("last_scheduled_scan")):
-            s.set("last_scheduled_scan", time.time())
-            log.info("Spouštím plánovaný sken")
-            self.pages["scan"].start_scan(quick_scan_targets(), "Plánovaný sken", show=False)
+            slot = last_slot(s.get("scheduled_scan"), int(s.get("scheduled_day")), s.get("scheduled_time"),
+                             datetime.datetime.now())
+            waited = time.time() - slot.timestamp() if slot else 0.0
+            postponed = power.scan_wait_reason(s, waited, battery=battery)
+            if postponed is None and not self.pages["scan"].is_scanning:
+                s.set("last_scheduled_scan", time.time())
+                log.info("Spouštím plánovaný sken")
+                self.pages["scan"].start_scan(quick_scan_targets(), "Plánovaný sken", show=False)
+            elif postponed and postponed != self.scan_postponed:
+                log.info("Plánovaný sken odložen: %s", postponed)
+        if postponed != self.scan_postponed:
+            self.scan_postponed = postponed
+            self.pages["overview"].refresh()
+        heavy_blocked = power.heavy_task_blocked(s, battery=battery)
         last_m = s.get("last_maintenance") or 0
-        if s.get("maintenance_enabled") and time.time() - float(last_m) > 7 * 86400 \
+        if s.get("maintenance_enabled") and time.time() - float(last_m) > 7 * 86400 and not heavy_blocked \
                 and not self.pages["scan"].is_scanning and not winutil.user_is_busy():
             s.set("last_maintenance", time.time())
             log.info("Spouštím automatickou údržbu (čištění)")
@@ -1288,10 +1310,9 @@ class App:
             if not last_a:
                 s.set("last_auto_app_update", time.time() - 6 * 86400)  # první běh zhruba za den
             elif time.time() - float(last_a) > 7 * 86400 and not winutil.user_is_busy() \
-                    and not self.pages["scan"].is_scanning:
+                    and not self.pages["scan"].is_scanning and not heavy_blocked:
                 s.set("last_auto_app_update", time.time())
                 self.auto_upgrade_apps()
-        self.root.after(60000, self._scheduler_tick)
 
     def auto_upgrade_apps(self) -> None:
         """Týdenní tichá aktualizace aplikací přes winget (zapíná se v Nástrojích)."""

@@ -217,6 +217,7 @@ DEFAULTS: dict = {
     "disk_warn_percent": 10,
     # Ostatní
     "dnd_mode": True,
+    "power_saver": True,
     "shred_passes": 1,
     "stats_blocked": 0,
     "last_scan": None,

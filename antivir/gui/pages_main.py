@@ -9,10 +9,11 @@ import time
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from .. import APP_NAME, autoruns, cleaner, processes, security_check, software_updater, winutil
+from .. import APP_NAME, autoruns, cleaner, history, processes, security_check, software_updater, winutil
 from ..config import full_scan_targets, quick_scan_targets
 from ..scanner import VERDICT_LABELS, ScanResult, ScanSummary
-from .common import BLUE, BORDER, CARD, FONT, GRAY, GREEN, ORANGE, RED, ActionDialog, Page, make_tree, px
+from .common import (BLUE, BORDER, CARD, FONT, GRAY, GREEN, ORANGE, RED, ActionDialog, Page, ScrollArea,
+                     draw_activity_chart, draw_score_ring, make_tree, px)
 
 log = logging.getLogger(__name__)
 
@@ -54,17 +55,33 @@ SHIELDS = [
 ]
 
 
+def plural(n: int, one: str, few: str, many: str) -> str:
+    """1 hrozba, 2 hrozby, 5 hrozeb."""
+    return f"{n} {one if n == 1 else few if 2 <= n <= 4 else many}"
+
+
+def score_tip(text: str) -> str:
+    """„Skóre zabezpečení: 80/100 – nejvíc pomůže: X (+20), Y (+8)“ → „Nejvíc pomůže: X (+20), Y (+8)“."""
+    _, sep, rest = text.partition(" – ")
+    rest = rest.strip() if sep else text
+    return rest[:1].upper() + rest[1:]
+
+
 class OverviewPage(Page):
     def __init__(self, parent, app):
         super().__init__(parent, app)
         self._smart_running = False
         self._smart_cancel = threading.Event()
+        # Obsah se posouvá, když se do okna nevejde (malá obrazovka, velké zvětšení).
+        self.scroll = ScrollArea(self)
+        self.scroll.pack(fill="both", expand=True)
+        body = self.scroll.body
 
         # Stavová karta
-        card = tk.Frame(self, bg=CARD, highlightthickness=1, highlightbackground=BORDER)
+        card = tk.Frame(body, bg=CARD, highlightthickness=1, highlightbackground=BORDER)
         card.pack(fill="x")
         self.status_canvas = tk.Canvas(card, width=px(86), height=px(86), bg=CARD, highlightthickness=0)
-        self.status_canvas.pack(side="left", padx=20, pady=16)
+        self.status_canvas.pack(side="left", padx=20, pady=12)
         # Tlačítka se balí dřív než text, aby je dlouhý text nikdy neořízl.
         btns = tk.Frame(card, bg=CARD)
         btns.pack(side="right", padx=20)
@@ -73,23 +90,50 @@ class OverviewPage(Page):
         self.smart_btn.pack(fill="x")
         ttk.Button(btns, text="Rychlý sken", command=lambda: app.pages["scan"].quick_scan()).pack(fill="x", pady=6)
         txt = tk.Frame(card, bg=CARD)
-        txt.pack(side="left", fill="both", expand=True, pady=16)
+        txt.pack(side="left", fill="both", expand=True, pady=12)
         self.status_title = tk.Label(txt, text="", bg=CARD, font=(FONT, 20, "bold"), anchor="w")
         self.status_title.pack(fill="x")
         self.status_sub = tk.Label(txt, text="", bg=CARD, fg=GRAY, font=(FONT, 10), anchor="w", justify="left")
         self.status_sub.pack(fill="x")
         self.stats = tk.Label(txt, text="", bg=CARD, fg=GRAY, font=(FONT, 9), anchor="w", justify="left")
         self.stats.pack(fill="x", pady=(8, 0))
-        self.score_lbl = tk.Label(txt, text="", bg=CARD, fg=GRAY, font=(FONT, 9, "bold"), anchor="w",
-                                  justify="left", cursor="hand2")
-        self.score_lbl.pack(fill="x", pady=(4, 0))
-        self.score_lbl.bind("<Button-1>", lambda e: app.show_page("security"))
-        txt.bind("<Configure>", lambda e: [w.configure(wraplength=max(e.width - 4, 100))
-                                           for w in (self.status_sub, self.score_lbl)])
+        txt.bind("<Configure>", lambda e: self.status_sub.configure(wraplength=max(e.width - 4, 100)))
+
+        # Aktivita: skóre zabezpečení a zachycené hrozby za 30 dní
+        row = ttk.Frame(body)
+        row.pack(fill="x", pady=(10, 0))
+        sc = tk.Frame(row, bg=CARD, highlightthickness=1, highlightbackground=BORDER, cursor="hand2")
+        sc.pack(side="left", fill="y")
+        self.score_ring = tk.Canvas(sc, width=px(68), height=px(68), bg=CARD, highlightthickness=0)
+        self.score_ring.pack(side="left", padx=(14, 10), pady=10)
+        sc_txt = tk.Frame(sc, bg=CARD)
+        sc_txt.pack(side="left", fill="y", padx=(0, 16), pady=10)
+        tk.Label(sc_txt, text="Skóre zabezpečení", bg=CARD, font=(FONT, 11, "bold"), anchor="w").pack(fill="x")
+        self.score_lbl = tk.Label(sc_txt, text="", bg=CARD, fg=GRAY, font=(FONT, 9), anchor="w", justify="left",
+                                  wraplength=190)  # px() doplní apply_scaling
+        self.score_lbl.pack(fill="x", pady=(2, 0))
+        tk.Label(sc_txt, text="Zobrazit kontrolu  ›", bg=CARD, fg=BLUE, font=(FONT, 9, "bold"),
+                 anchor="w").pack(fill="x", side="bottom")
+        for w in (sc, self.score_ring, sc_txt, *sc_txt.winfo_children()):
+            w.bind("<Button-1>", lambda e: app.show_page("security"))
+
+        ch = tk.Frame(row, bg=CARD, highlightthickness=1, highlightbackground=BORDER, cursor="hand2")
+        ch.pack(side="left", fill="both", expand=True, padx=(10, 0))
+        head = tk.Frame(ch, bg=CARD)
+        head.pack(fill="x", padx=16, pady=(10, 0))
+        tk.Label(head, text="Zachycené hrozby – 30 dní", bg=CARD, font=(FONT, 11, "bold")).pack(side="left")
+        self.chart_sum = tk.Label(head, text="", bg=CARD, fg=GRAY, font=(FONT, 9))
+        self.chart_sum.pack(side="right")
+        self.chart = tk.Canvas(ch, height=px(52), bg=CARD, highlightthickness=0)
+        self.chart.pack(fill="both", expand=True, padx=16, pady=(4, 10))
+        self.chart.bind("<Configure>", lambda e: self._draw_chart())
+        self._chart_days: list = []
+        for w in (ch, head, self.chart, *head.winfo_children()):
+            w.bind("<Button-1>", lambda e: self._open_events())
 
         # Inteligentní kontrola
-        self.smart_frame = ttk.Frame(self)
-        self.smart_frame.pack(fill="x", pady=(14, 0))
+        self.smart_frame = ttk.Frame(body)
+        self.smart_frame.pack(fill="x", pady=(10, 0))
         self.smart_label = ttk.Label(self.smart_frame, text="Inteligentní kontrola prověří soubory, běžící "
                                      "procesy, programy po spuštění, nastavení zabezpečení Windows, zastaralé "
                                      "aplikace a nepotřebné soubory.", style="Sub.TLabel", wraplength=820)
@@ -102,8 +146,8 @@ class OverviewPage(Page):
         self._smart_targets: dict[str, str] = {}
 
         # Štíty
-        ttk.Label(self, text="Ochrana", font=(FONT, 13, "bold")).pack(anchor="w", pady=(16, 6))
-        grid = ttk.Frame(self)
+        ttk.Label(body, text="Ochrana", font=(FONT, 13, "bold")).pack(anchor="w", pady=(10, 6))
+        grid = ttk.Frame(body)
         grid.pack(fill="x")
         self.shield_vars: dict[str, tk.BooleanVar] = {}
         self.shield_state: dict[str, tk.Label] = {}
@@ -122,7 +166,7 @@ class OverviewPage(Page):
                             command=lambda k=key, v=var: app.set_shield(k, v.get())).pack(side="right")
             self.shield_vars[key] = var
             self.shield_state[key] = state
-        self.schedule_lbl = ttk.Label(self, text="", style="Sub.TLabel")
+        self.schedule_lbl = ttk.Label(body, text="", style="Sub.TLabel")
         self.schedule_lbl.pack(anchor="w", pady=(4, 0))
 
     def on_show(self):
@@ -152,10 +196,20 @@ class OverviewPage(Page):
         sc = s.get("security_score")
         if isinstance(sc, list) and len(sc) >= 2:
             value = int(sc[0])
-            self.score_lbl.configure(text=str(sc[1]) + "  ›",
-                                     fg=GREEN if value >= 85 else (ORANGE if value >= 60 else RED))
+            color = GREEN if value >= 85 else (ORANGE if value >= 60 else RED)
+            draw_score_ring(self.score_ring, value, px(68), color)
+            self.score_lbl.configure(text=score_tip(str(sc[1])), fg=GRAY)
         else:
-            self.score_lbl.configure(text="Skóre zabezpečení: zatím nezjištěno – klikněte pro kontrolu  ›", fg=GRAY)
+            draw_score_ring(self.score_ring, None, px(68), GRAY)
+            self.score_lbl.configure(text="Zatím nezjištěno – spusťte Inteligentní kontrolu.", fg=GRAY)
+        self._update_chart_data()
+        threats = sum(t for _, t, _ in self._chart_days)
+        warns = sum(w for _, _, w in self._chart_days)
+        parts = ([plural(threats, "hrozba", "hrozby", "hrozeb")] if threats else []) + \
+                ([plural(warns, "upozornění", "upozornění", "upozornění")] if warns else [])
+        self.chart_sum.configure(text="  •  ".join(parts) or "žádné – vše v pořádku",
+                                 fg=RED if threats else (ORANGE if warns else GREEN))
+        self._draw_chart()
         for key, _, _ in SHIELDS:
             running = self.app.shield_running(key)
             self.shield_vars[key].set(running)
@@ -168,7 +222,31 @@ class OverviewPage(Page):
             sched = f"{EVERY_DAY[int(s.get('scheduled_day')) % 7]} v {s.get('scheduled_time')}"
         else:
             sched = "vypnuto"
+        postponed = getattr(self.app, "scan_postponed", None)
+        if postponed and mode in ("daily", "weekly"):
+            sched += f" – odloženo, {postponed} (šetrný režim)"
         self.schedule_lbl.configure(text=f"Plánované skenování: {sched} (změníte v Nastavení)")
+
+    def _update_chart_data(self) -> None:
+        """Počty po dnech – historie se čte znovu jen po změně souboru nebo dalším dni."""
+        hist = self.app.history
+        try:
+            st = hist.path.stat()
+            key = (st.st_mtime_ns, st.st_size, time.strftime("%Y%m%d"))
+        except OSError:
+            key = (0, 0, time.strftime("%Y%m%d"))
+        if key != getattr(self, "_chart_key", None):
+            self._chart_key = key
+            self._chart_days = history.daily_counts(hist.recent(history.KEEP_LINES, since=time.time() - 31 * 86400))
+
+    def _draw_chart(self) -> None:
+        c = self.chart
+        draw_activity_chart(c, self._chart_days, c.winfo_width(), c.winfo_height())
+
+    def _open_events(self) -> None:
+        page = self.app.pages["protection"]
+        self.app.show_page("protection")
+        page.show_events(days=30)
 
     # ------------------------------------------------------ inteligentní kontrola
     def smart_scan(self) -> None:

@@ -26,6 +26,7 @@ from .heuristics import (
     check_script,
 )
 from .macros import check_macros
+from .phishing import check_phishing
 from .signatures import SignatureDB
 from .yara_engine import YaraEngine
 
@@ -145,6 +146,7 @@ class Scanner:
             findings += check_name(display_path)
             findings += check_script(display_path, data)
             findings += check_autorun_inf(display_path, data)
+            findings += check_phishing(display_path, data)
             if self.settings.get("scan_macros"):
                 findings += check_macros(display_path, data)
         if self.yara is not None and self.settings.get("use_yara") and not is_yara_rules(display_path, data):

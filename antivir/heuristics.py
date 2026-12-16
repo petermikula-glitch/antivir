@@ -42,6 +42,7 @@ RISKY_EXT = EXECUTABLE_EXT | SCRIPT_EXT | {
     ".doc", ".docm", ".docx", ".xls", ".xlsm", ".xlsx", ".xlsb", ".ppt", ".pptm",
     ".pptx", ".rtf", ".pdf", ".one", ".chm", ".reg", ".inf", ".url", ".apk",
     ".py", ".pyw", ".sh", ".elf", ".bin", ".svg", ".html", ".htm",
+    ".shtml", ".xhtml", ".mht", ".mhtml",
 }
 
 RTLO = "\u202e"

@@ -86,3 +86,58 @@ class EventHistory:
         for ev in self.recent(KEEP_LINES, since):
             counts[ev.level] = counts.get(ev.level, 0) + 1
         return counts
+
+
+# --------------------------------------------------------------- filtr a export
+LEVEL_FILTERS = {"all": None, "threats": {"malware"}, "warnings": {"suspicious", "warn"},
+                 "info": {"info"}}
+
+
+def filter_events(events: list[Event], level: str = "all", since: float | None = None,
+                  query: str = "") -> list[Event]:
+    """Události podle závažnosti (`LEVEL_FILTERS`), období a hledaného textu (bez ohledu na velikost písmen)."""
+    levels = LEVEL_FILTERS.get(level)
+    q = query.strip().casefold()
+    out = []
+    for ev in events:
+        if levels is not None and ev.level not in levels:
+            continue
+        if since is not None and ev.time < since:
+            continue
+        if q and q not in f"{ev.source}\n{ev.obj}\n{ev.action}\n{ev.text}".casefold():
+            continue
+        out.append(ev)
+    return out
+
+
+LEVEL_LABELS = {"malware": "Hrozba", "suspicious": "Upozornění", "warn": "Upozornění", "info": "Informace"}
+
+
+def export_csv(events: list[Event], path: str | Path) -> int:
+    """Uloží události do CSV (oddělovač středník – Excel v české verzi ho otevře rovnou). Vrací počet."""
+    import csv
+
+    with open(path, "w", encoding="utf-8-sig", newline="") as fh:
+        w = csv.writer(fh, delimiter=";")
+        w.writerow(["Čas", "Závažnost", "Zdroj", "Objekt", "Akce", "Podrobnosti"])
+        for ev in events:
+            w.writerow([time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ev.time)),
+                        LEVEL_LABELS.get(ev.level, ev.level), ev.source, ev.obj, ev.action, ev.text])
+    return len(events)
+
+
+def daily_counts(events: list[Event], days: int = 30, now: float | None = None) -> list[tuple[str, int, int]]:
+    """[(den „d.m.“, hrozby, upozornění)] za posledních `days` dní (nejstarší první) – pro graf v Přehledu."""
+    import datetime as dt
+
+    today = dt.date.fromtimestamp(now if now is not None else time.time())
+    first = today - dt.timedelta(days=days - 1)
+    buckets = {first + dt.timedelta(days=i): [0, 0] for i in range(days)}
+    for ev in events:
+        day = dt.date.fromtimestamp(ev.time)
+        if day in buckets:
+            if ev.level == "malware":
+                buckets[day][0] += 1
+            elif ev.level in ("suspicious", "warn"):
+                buckets[day][1] += 1
+    return [(f"{d.day}.{d.month}.", t, w) for d, (t, w) in sorted(buckets.items())]
