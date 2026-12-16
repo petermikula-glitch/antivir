@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 
 from . import __version__
@@ -81,7 +82,7 @@ def cmd_quarantine(args) -> int:
 
 
 SELFTEST_MODULES = ("yara", "watchdog.observers", "psutil", "PIL.Image", "pystray", "send2trash", "truststore",
-                    "py7zr", "pycdlib", "oletools.olevba")
+                    "py7zr", "pycdlib", "oletools.olevba", "PIL.ImageFont")
 
 
 def cmd_selftest(args) -> int:
@@ -113,6 +114,30 @@ def cmd_selftest(args) -> int:
     except Exception as exc:  # noqa: BLE001
         ok = False
         lines.append(f"FAIL 7z round-trip: {exc!r}")
+    if sys.platform == "win32":
+        try:
+            from . import authenticode
+
+            system = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")
+            embedded = authenticode.verify_file(os.path.join(system, "ntoskrnl.exe"))
+            catalog = authenticode.verify_file(os.path.join(system, "kernel32.dll"))
+            assert embedded[0] == "Valid" and "Microsoft" in embedded[1], embedded
+            assert catalog[0] == "Valid" and "Microsoft" in catalog[1], catalog
+            lines.append(f"OK   podpisy ({embedded[1]})")
+        except Exception as exc:  # noqa: BLE001
+            ok = False
+            lines.append(f"FAIL podpisy: {exc!r}")
+        try:
+            from .gui.common import NAV_ICONS, icon_font_path, icon_image
+
+            font = icon_font_path()
+            assert font, "pismo ikon chybi"
+            missing = [k for k, ch in NAV_ICONS.items() if icon_image(ch, 32, "#000000", font) is None]
+            assert not missing, missing
+            lines.append(f"OK   ikony ({os.path.basename(font)})")
+        except Exception as exc:  # noqa: BLE001
+            ok = False
+            lines.append(f"FAIL ikony: {exc!r}")
     if getattr(sys, "frozen", False):
         from . import integrity
 

@@ -11,7 +11,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from .. import APP_NAME, __version__, defender, selfprotect, software_updater, tools, winutil
 from ..config import user_rules_dir
-from .common import FONT, GRAY, GREEN, ORANGE, RED, Page, make_tree
+from .common import BORDER, FONT, GRAY, GREEN, ORANGE, RED, Page, make_tree
 
 log = logging.getLogger(__name__)
 
@@ -450,11 +450,12 @@ class SettingsPage(Page):
         sp.pack(side="left", padx=6)
         sp.bind("<FocusOut>", lambda e: self._save_size())
 
-        ttk.Label(left, text="Výjimky (nekontrolované složky):", font=(FONT, 11, "bold")).pack(anchor="w", pady=(12, 2))
+        ttk.Label(left, text="Výjimky (nekontrolované složky a soubory):", font=(FONT, 11, "bold")).pack(
+            anchor="w", pady=(12, 2))
         from .common import folder_list
 
-        folder_list(left, s.get("exclusions"), lambda items: s.set("exclusions", items),
-                    add_title="Vyberte složku, která se nebude kontrolovat", height=4)
+        self.excl_lb = folder_list(left, s.get("exclusions"), lambda items: s.set("exclusions", items),
+                                   add_title="Vyberte složku, která se nebude kontrolovat", height=4)
 
         ttk.Label(right, text="Plánované skenování", font=(FONT, 11, "bold")).pack(anchor="w", pady=(0, 4))
         row = ttk.Frame(right)
@@ -650,8 +651,8 @@ class LogPage(Page):
             "který můžete poslat při řešení potíží.")).pack(side="left", padx=10)
         frame = ttk.Frame(self)
         frame.pack(fill="both", expand=True, pady=(8, 0))
-        self.text = tk.Text(frame, state="disabled", wrap="none", font=("Consolas", 9), relief="solid",
-                            borderwidth=1)
+        self.text = tk.Text(frame, state="disabled", wrap="none", font=("Consolas", 9), relief="flat",
+                            borderwidth=0, highlightthickness=1, highlightbackground=BORDER)
         sb = ttk.Scrollbar(frame, orient="vertical", command=self.text.yview)
         self.text.configure(yscrollcommand=sb.set)
         self.text.pack(side="left", fill="both", expand=True)

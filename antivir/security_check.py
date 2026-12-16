@@ -166,6 +166,7 @@ def gather(app_updates: list | None = None) -> dict:
     data["driver_blocklist"] = _reg_dword("HKLM", control + r"\CI\Config", "VulnerableDriverBlocklistEnable")
     data["sac"] = _reg_dword("HKLM", control + r"\CI\Policy", "VerifiedAndReputablePolicyState")
     data["backup"] = backup_status()
+    data["vuln_drivers"] = _vulnerable_drivers()
     data["wifi"] = _wifi()
     if app_updates is None:
         try:
@@ -174,6 +175,20 @@ def gather(app_updates: list | None = None) -> dict:
             app_updates = None
     data["updates"] = len(app_updates) if app_updates is not None else None
     return data
+
+
+def _vulnerable_drivers() -> list[dict] | None:
+    """Nainstalované ovladače ze seznamu zneužívaných (None = seznam ještě není stažený)."""
+    from . import drivers
+
+    dlist = drivers.DriverList()
+    if not len(dlist):
+        return None
+    try:
+        return [{"name": h.name, "path": h.path, "service": h.service, "category": h.category}
+                for h in drivers.check_installed(dlist)]
+    except Exception:
+        return None
 
 
 def _as_list(value) -> list:
@@ -392,6 +407,20 @@ def evaluate(data: dict) -> list[Check]:
                                 "poruše disku – zapněte zálohu do OneDrivu nebo Historii souborů na externí disk.",
                                 "Nastavit zálohu"))
 
+    # Zneužitelné ovladače (BYOVD)
+    vuln = data.get("vuln_drivers")
+    if vuln:
+        names = ", ".join(f"{d['name']} ({d['service']})" for d in vuln[:4])
+        bad = any(d.get("category") == "malicious" for d in vuln)
+        checks.append(Check("vuln_drivers", "Zneužitelné ovladače", BAD,
+                            f"{'Škodlivý' if bad else 'Zranitelný'} ovladač jádra: {names}. Útočníci takové "
+                            "ovladače používají k vypnutí antiviru. Pokud ho nepotřebujete (starý nástroj na "
+                            "přetaktování, ladění hardwaru…), zakažte ho a program odinstalujte.",
+                            "Zakázat ovladače"))
+    elif vuln == []:
+        checks.append(Check("vuln_drivers", "Zneužitelné ovladače", OK,
+                            "Žádný nainstalovaný ovladač není na seznamu zneužívaných (LOLDrivers)."))
+
     # Zastaralé aplikace
     updates = data.get("updates")
     if updates:
@@ -471,6 +500,11 @@ def fix(check_id: str) -> bool:
         "defender_sig": "Update-MpSignature",
         "smb1": "Disable-WindowsOptionalFeature -Online -FeatureName SMB1Protocol -NoRestart | Out-Null",
     }
+    if check_id == "vuln_drivers":
+        from . import drivers
+
+        hits = drivers.check_installed(drivers.DriverList())
+        scripts["vuln_drivers"] = "; ".join(drivers.disable_script(h.service) for h in hits if h.service)
     script = scripts.get(check_id)
     if not script:
         return False

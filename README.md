@@ -30,12 +30,14 @@ Jednoduchý antivirový program pro Windows s grafickým rozhraním v češtině
 | **Signatury** | Otisky SHA-256 známého malwaru z [MalwareBazaar](https://bazaar.abuse.ch) a [ThreatFox](https://threatfox.abuse.ch). Automatická aktualizace každých 12 hodin; databáze s každou aktualizací roste. |
 | **YARA pravidla** | Vzory typické pro malware, včetně přes 5 000 komunitních pravidel [YARA Forge](https://github.com/YARAHQ/yara-forge) (balíček „core“ s nízkou chybovostí, týdenní aktualizace). Vlastní pravidla stačí vložit do `%LOCALAPPDATA%\Antivir\rules`. |
 | **VirusTotal** | S vaším bezplatným API klíčem ověří podezřelé soubory a procesy proti ~70 antivirům. Posílá se jen otisk SHA-256, nikdy soubor. Pokud soubor hlásí 5 a více antivirů, přesune se do karantény. |
-| **Méně planých poplachů** | Podezření z heuristiky nebo YARA u souborů platně podepsaných Microsoftem se nehlásí. Aplikace z Microsoft Store se ověřují podle podpisu balíčku. |
+| **Méně planých poplachů** | Podezření z heuristiky nebo YARA u souborů platně podepsaných Microsoftem se nehlásí. Podpisy se ověřují rychle přímo přes Windows (WinVerifyTrust, včetně katalogových podpisů). Aplikace z Microsoft Store se ověřují podle podpisu balíčku. |
 | **Rychlé opakované skeny** | Nezměněné soubory se při dalším skenu nečtou – jejich otisk se jen porovná s aktuální databází. |
 | **Heuristika** | Dvojité přípony (`faktura.pdf.exe`), skryté přípony (RTLO), podezřelé skripty PowerShell/VBS/BAT. |
 | **Microsoft Defender** | Programy nalezené souborovým štítem ověří i Defenderem (druhý názor). |
 | **Archivy a obrazy disku** | Kontroluje i soubory uvnitř archivů ZIP, 7z a RAR (RAR pomocí `tar.exe` z Windows 10/11) a obrazů disku ISO/IMG, včetně vnořených archivů. Obraz disku se zástupcem nebo skriptem označí jako podezřelý. U archivů s heslem zkontroluje aspoň názvy souborů. |
 | **Paměť procesů** | Při kontrole procesů prohledá pravidly YARA i paměť nepodepsaných programů – najde malware, který běží jen v paměti. |
+| **Zneužitelné ovladače** | Otisky ovladačů, které útočníci nahrávají, aby z jádra vypnuli antivirus (seznam [LOLDrivers](https://www.loldrivers.io), týdenní aktualizace). Takový ovladač se označí i s platným podpisem; Kontrola zabezpečení ukáže nainstalované a umí je zakázat. |
+| **Vysvětlení nálezu** | Tlačítko **Proč?** u výsledků skenu i v karanténě vysvětlí, co soubor označilo, jak jisté to je a co udělat. Z karantény lze soubor obnovit a rovnou přidat do výjimek. |
 | **Makra v Office** | Rozebere makra VBA a Excel 4.0 v dokumentech Word, Excel a PowerPoint (oletools). Makro, které se samo spouští a stahuje nebo spouští programy, označí jako škodlivé; pozná i skrytý upravený kód (VBA stomping). |
 
 ### Microsoft Defender
@@ -230,6 +232,9 @@ antivir/
   ransomware.py   ochrana proti ransomwaru (návnady, detekce šifrování, pozastavení procesu)
   netshield.py    síťový štít (Feodo Tracker, ThreatFox, URLhaus)
   security_check.py kontrola zabezpečení Windows
+  drivers.py      seznam zneužitelných ovladačů (LOLDrivers) a kontrola nainstalovaných
+  authenticode.py rychlé ověření podpisu přes WinVerifyTrust (ctypes)
+  explain.py      srozumitelné vysvětlení nálezu („Proč?“)
   motw.py         značka „Mark of the Web“ u stažených souborů
   toast.py        nativní oznámení Windows s tlačítky (adresa antivir:)
   diagnostics.py  diagnostický balíček bez hesel a klíčů

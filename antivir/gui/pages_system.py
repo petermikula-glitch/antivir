@@ -85,6 +85,11 @@ class SecurityPage(Page):
         if c.id == "hardening":
             self.app.show_page("defender")
             return
+        if c.id == "vuln_drivers" and not messagebox.askyesno(
+                APP_NAME, "Zakázat zneužitelné ovladače?\n\nProgram, který ovladač nainstaloval (např. starý "
+                "nástroj na přetaktování nebo ladění hardwaru), pak nemusí fungovat. Změna se plně projeví po "
+                "restartu počítače."):
+            return
         self.fix_btn.configure(state="disabled")
         self.status.configure(text=f"Opravuji: {c.title}… (Windows se může zeptat na oprávnění správce)")
 

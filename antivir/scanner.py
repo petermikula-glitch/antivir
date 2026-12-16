@@ -104,6 +104,7 @@ class Scanner:
         self.yara = yara_engine
         self.cache = cache
         self._signature_checker = signature_checker
+        self.drivers = None  # seznam zneužívaných ovladačů (drivers.DriverList), nastaví Engine
 
     def generation(self) -> str:
         """Identifikace pravidel a nastavení – při změně se mezipaměť skenování zneplatní."""
@@ -137,6 +138,9 @@ class Scanner:
         name = self.sigdb.lookup(sha)
         if name:
             findings.append(Finding(MALWARE, "signatura", name))
+        driver = self._driver(sha)
+        if driver:
+            findings.append(driver)
         if self.settings.get("use_heuristics"):
             findings += check_name(display_path)
             findings += check_script(display_path, data)
@@ -146,6 +150,16 @@ class Scanner:
         if self.yara is not None and self.settings.get("use_yara") and not is_yara_rules(display_path, data):
             findings += self.yara.match(data)
         return findings, sha
+
+    def _driver(self, sha: str) -> Finding | None:
+        """Zneužitelný nebo škodlivý ovladač ze seznamu LOLDrivers."""
+        hit = self.drivers.lookup(sha) if self.drivers is not None else None
+        if not hit:
+            return None
+        category, name = hit
+        if category == "malicious":
+            return Finding(MALWARE, "ovladače", f"Škodlivý ovladač jádra ({name})")
+        return Finding(SUSPICIOUS, "ovladače", f"Zranitelný ovladač zneužívaný k vypnutí antiviru ({name})")
 
     def _scan_archive(self, path: str, data: bytes, depth: int = 0) -> list[Finding]:
         """Obsah archivu ZIP/7z/RAR nebo obrazu disku ISO (vnořené archivy do hloubky 2)."""
@@ -197,7 +211,8 @@ class Scanner:
                 if detected:
                     findings.append(Finding(MALWARE, "defender", threat or "hrozba"))
         verdict = _verdict(findings)
-        if verdict == SUSPICIOUS and not any(f.engine == "signatura" for f in findings):
+        if verdict == SUSPICIOUS and not any(f.engine in ("signatura", "ovladače") for f in findings):
+            # (Zranitelné ovladače bývají platně podepsané i Microsoftem – podpis je neomlouvá.)
             # Podezření z heuristiky/YARA u souboru platně podepsaného Microsoftem je téměř jistě omyl.
             signer = self.trusted_signature(path)
             if signer:
@@ -263,7 +278,7 @@ class Scanner:
                 sha = cache.lookup(path, st, generation)
             except OSError:
                 sha = None
-            if sha and not self.sigdb.lookup(sha):
+            if sha and not self.sigdb.lookup(sha) and self._driver(sha) is None:
                 return path, None
         try:
             result = self.scan_file(path, use_defender=use_defender)

@@ -128,6 +128,9 @@ def run_powershell(script: str, timeout: int = 60) -> tuple[int, str]:
     tmp.mkdir(parents=True, exist_ok=True)
     path = tmp / f"ps_{uuid.uuid4().hex}.ps1"
     path.write_text(full, encoding="utf-8-sig")
+    # PSModulePath zděděný z PowerShellu 7 (Antivir spuštěný z terminálu pwsh) by Windows PowerShellu
+    # podstrčil nekompatibilní moduly – např. Get-AuthenticodeSignature by se pak vůbec nenačetl.
+    env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
     try:
         proc = subprocess.run(
             ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(path)],
@@ -135,6 +138,7 @@ def run_powershell(script: str, timeout: int = 60) -> tuple[int, str]:
             capture_output=True,
             timeout=timeout,
             creationflags=NO_WINDOW,
+            env=env,
         )
     except (OSError, subprocess.TimeoutExpired):
         return 1, ""
@@ -232,12 +236,39 @@ def _dpapi(data: bytes, protect: bool) -> bytes | None:
 
 
 # ------------------------------------------------------------ digitální podpis
-def get_signatures(paths: list[str]) -> dict[str, tuple[str, str]]:
-    """Vrací {cesta: (stav, vydavatel)} – stav 'Valid', 'NotSigned', 'HashMismatch'…"""
+def get_signatures(paths: list[str], native: bool = True) -> dict[str, tuple[str, str]]:
+    """Vrací {cesta: (stav, vydavatel)} – stav 'Valid', 'NotSigned', 'HashMismatch'…
+
+    Podpisy se ověřují přímo funkcí Windows (milisekundy na soubor); PowerShell se použije
+    jen pro soubory, u kterých přímé ověření selže."""
     result: dict[str, tuple[str, str]] = {}
     paths = [p for p in dict.fromkeys(paths) if p and os.path.isfile(p)]
     if not IS_WINDOWS or not paths:
         return result
+    if native:
+        from . import authenticode
+
+        rest = []
+        if authenticode.available():
+            for p in paths:
+                try:
+                    result[os.path.normcase(os.path.abspath(p))] = authenticode.verify_file(p)
+                except Exception:
+                    rest.append(p)
+        else:
+            rest = paths
+        paths_ps = rest
+    else:
+        paths_ps = paths
+    _powershell_signatures(paths_ps, result)
+    # Aplikace z Microsoft Store (MSIX) mají podpis u celého balíčku, ne u každého souboru.
+    unsigned = [p for p in paths if result.get(os.path.normcase(os.path.abspath(p)), ("",))[0] in ("NotSigned", "")]
+    if unsigned:
+        result.update(match_packages(unsigned, list_packages()))
+    return result
+
+
+def _powershell_signatures(paths: list[str], result: dict) -> None:
     for i in range(0, len(paths), 300):
         chunk = paths[i:i + 300]
         arr = ",".join(ps_quote(p) for p in chunk)
@@ -252,11 +283,6 @@ def get_signatures(paths: list[str]) -> dict[str, tuple[str, str]]:
             data = [data]
         for item in data or []:
             result[os.path.normcase(item.get("p", ""))] = (item.get("s", ""), item.get("n", "") or "")
-    # Aplikace z Microsoft Store (MSIX) mají podpis u celého balíčku, ne u každého souboru.
-    unsigned = [p for p in paths if result.get(os.path.normcase(p), ("",))[0] in ("NotSigned", "")]
-    if unsigned:
-        result.update(match_packages(unsigned, list_packages()))
-    return result
 
 
 # ------------------------------------------------- balíčky MSIX (Microsoft Store)

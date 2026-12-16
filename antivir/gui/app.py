@@ -147,10 +147,13 @@ class App:
         ]
         self.pages: dict[str, ttk.Frame] = {}
         self._nav: dict[str, tk.Label] = {}
+        self._nav_icons: dict[str, tuple] = {}
         for key, label, cls in page_defs:
             self.pages[key] = cls(self.content, self)
-            nav = tk.Label(self.sidebar, text="   " + label, bg=SIDEBAR, fg=SIDEBAR_FG, anchor="w",
-                           font=(FONT, 11), padx=12, pady=7, cursor="hand2")
+            icons = self._make_nav_icons(key)
+            nav = tk.Label(self.sidebar, text=("  " if icons else "   ") + label, bg=SIDEBAR, fg=SIDEBAR_FG,
+                           anchor="w", font=(FONT, 11), padx=14, pady=7, cursor="hand2",
+                           image=icons[0] if icons else "", compound="left")
             nav.pack(fill="x")
             nav.bind("<Button-1>", lambda e, k=key: self.show_page(k))
             nav.bind("<Enter>", lambda e, k=key: self._hover(k, True))
@@ -221,6 +224,30 @@ class App:
         threading.Thread(target=runner, daemon=True).start()
 
     # -------------------------------------------------------------- navigace
+    def _make_nav_icons(self, key: str) -> tuple | None:
+        """(běžná, aktivní) ikona položky menu, nebo None (písmo ikon chybí – jiný systém než Windows)."""
+        from .common import NAV_ICONS, icon_image, px
+
+        char = NAV_ICONS.get(key)
+        if not char:
+            return None
+        try:
+            from PIL import ImageTk
+
+            normal, active = icon_image(char, px(16), SIDEBAR_FG), icon_image(char, px(16), "#ffffff")
+            if normal is None or active is None:
+                return None
+            icons = (ImageTk.PhotoImage(normal, master=self.root), ImageTk.PhotoImage(active, master=self.root))
+        except Exception:
+            return None
+        self._nav_icons[key] = icons
+        return icons
+
+    def _nav_style(self, key: str, active: bool) -> None:
+        icons = self._nav_icons.get(key)
+        self._nav[key].configure(bg=GREEN if active else SIDEBAR, fg="white" if active else SIDEBAR_FG,
+                                 **({"image": icons[1 if active else 0]} if icons else {}))
+
     def _hover(self, key: str, inside: bool) -> None:
         if key != self.current_page:
             self._nav[key].configure(bg=SIDEBAR_ACTIVE if inside else SIDEBAR)
@@ -228,9 +255,9 @@ class App:
     def show_page(self, key: str) -> None:
         if self.current_page:
             self.pages[self.current_page].pack_forget()
-            self._nav[self.current_page].configure(bg=SIDEBAR, fg=SIDEBAR_FG)
+            self._nav_style(self.current_page, False)
         self.current_page = key
-        self._nav[key].configure(bg=GREEN, fg="white")
+        self._nav_style(key, True)
         page = self.pages[key]
         page.pack(fill="both", expand=True)
         page.on_show()
@@ -424,9 +451,11 @@ class App:
             return
         bubble()
 
-    def _alert(self, title: str, text: str, dialog_title: str, msg: str, buttons: list) -> None:
-        """Poplach: výrazné okno s akcemi + oznámení Windows se stejnými tlačítky."""
-        dlg = ActionDialog(self.root, dialog_title, msg, buttons)
+    def _alert(self, title: str, text: str, dialog_title: str, msg: str, buttons: list,
+               recommended: int | None = 0) -> None:
+        """Poplach: výrazné okno s akcemi + oznámení Windows se stejnými tlačítky.
+        `recommended` = index doporučené akce (zvýrazní se), None = rozhodnutí nechat na uživateli."""
+        dlg = ActionDialog(self.root, dialog_title, msg, buttons, recommended=recommended)
         actions = [(label, lambda cb=cb: dlg._click(cb)) for label, cb in buttons if cb][:2]
         self.notify(title, text, important=True, actions=actions or None)
 
@@ -763,6 +792,14 @@ class App:
                     if not ok:
                         messagebox.showerror(APP_NAME, "Automatické spuštění se nepodařilo vypnout.")
                 buttons.append(("Vypnout a dát do karantény" if threat else "Vypnout spouštění", disable))
+            elif a.kind == "service" and threat and a.data.get("key"):
+                from .. import drivers
+
+                def disable_service():
+                    self.run_bg(lambda: winutil.run_elevated_powershell(drivers.disable_script(a.data["key"])),
+                                lambda ok: log.warning("Služba/ovladač %s %s", a.data["key"],
+                                                       "zakázán" if ok else "nezakázán (zrušeno nebo selhalo)"))
+                buttons.append(("Zakázat (vyžaduje správce)", disable_service))
             elif a.kind == "service":
                 buttons.append(("Otevřít Služby", lambda: winutil.open_file("services.msc")))
             if a.path and os.path.isfile(a.path) and not threat:
@@ -772,7 +809,8 @@ class App:
             buttons.append(("Ponechat", None))
             msg = text + ("\n\nMalware se takto zapisuje, aby se spouštěl s Windows. Pokud jste právě "
                           "neinstalovali program, který tomu odpovídá, spouštění vypněte.")
-            self._alert(a.title, sig_label or a.detail[:200], a.title, msg, buttons)
+            self._alert(a.title, sig_label or a.detail[:200], a.title, msg, buttons,
+                        recommended=0 if (threat or unusual) and buttons[0][1] is not None else None)
 
         self.run_bg(work, done, lambda exc: log.error("Hlídač systému: %s", exc))
 
@@ -1038,7 +1076,8 @@ class App:
         if not use.packaged and use.path:
             buttons.insert(1, ("Ověřit soubor", lambda: self.pages["scan"].start_scan(
                 [use.path], f"Kontrola: {use.name}", show=True, use_cache=False)))
-        self._alert(f"Použití: {what}", f"{use.name} používá {what_acc}", f"Aplikace používá {what_acc}", msg, buttons)
+        self._alert(f"Použití: {what}", f"{use.name} používá {what_acc}", f"Aplikace používá {what_acc}", msg, buttons,
+                    recommended=None)
 
     # ---------------------------------------------------- izolované spuštění
     def run_in_sandbox(self, path: str) -> None:
@@ -1125,6 +1164,7 @@ class App:
             "Signatur v databázi": self.engine.sigdb.count(),
             "Poslední aktualizace": self.engine.sigdb.get_meta("last_update") or "nikdy",
             "Síťový štít": f"{len(bl.ips)} IP, {len(bl.domains)} domén (aktualizováno {bl.updated or 'nikdy'})",
+            "Zneužitelné ovladače": f"{len(self.engine.drivers)} otisků",
             "YARA": (f"{len(self.engine.yara.rule_files)} souborů pravidel" if self.engine.yara.available
                      else f"nedostupné ({self.engine.yara.error})"),
         }
@@ -1333,6 +1373,12 @@ class App:
                 errors += [f"{k}: {m}" for k, m in self.engine.blocklist.errors]
             except Exception as exc:
                 errors.append(f"síťové seznamy: {short_error(exc)}")
+            if full or self.engine.drivers.due():
+                try:
+                    n = self.engine.drivers.update(progress)
+                    messages.append(f"{n} otisků zneužívaných ovladačů")
+                except Exception as exc:
+                    errors.append(f"seznam ovladačů: {short_error(exc)}")
             s = self.settings
             if s.get("yara_forge_enabled") and (full or not silent or yara_forge.due(s.get("last_forge_update"))):
                 try:
