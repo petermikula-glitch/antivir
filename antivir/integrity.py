@@ -138,7 +138,7 @@ def main(argv: list[str] | None = None) -> int:
     target = root / "_internal" / "antivir" / MANIFEST
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(data, indent=0, sort_keys=True), encoding="utf-8")
-    print(f"Manifest: {len(data['files'])} souborů -> {target}")
+    print(f"Manifest: {len(data['files'])} files -> {target}")  # ASCII – konzole CI je cp1252
     return 0
 
 
