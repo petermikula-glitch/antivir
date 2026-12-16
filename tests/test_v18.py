@@ -30,7 +30,7 @@ def _system_files():
 
 @win
 def test_native_matches_powershell(tmp_path):
-    from antivir import winutil
+    from antivir import scanner, winutil
 
     unsigned = tmp_path / "nepodepsany.exe"
     unsigned.write_bytes(b"MZ" + b"\0" * 4096)
@@ -49,7 +49,10 @@ def test_native_matches_powershell(tmp_path):
         assert n is not None and p is not None, f
         assert n[0] == p[0], f
         if n[0] == "Valid":
-            assert n[1] == p[1], f
+            # PowerShell dává přednost podpisu z katalogu, nativní ověření vloženému podpisu – u souborů
+            # Windows se tak liší jen jméno certifikátu Microsoftu („Microsoft Windows“ / „… Publisher“).
+            trusted = [all(t.lower() not in (x or "").lower() for t in scanner.TRUSTED_SIGNERS) for x in (n[1], p[1])]
+            assert n[1] == p[1] or trusted == [False, False], f
     assert native[os.path.normcase(str(unsigned))][0] == "NotSigned"
     assert native[os.path.normcase(str(tampered))][0] == "HashMismatch"
 
