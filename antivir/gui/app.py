@@ -339,6 +339,8 @@ class App:
         def done(summary):
             if summary:
                 self.pages["overview"].show_away(summary, since)
+            else:  # starý souhrn z minulého návratu už neplatí
+                self.pages["overview"].hide_away()
 
         self.run_bg(lambda: away_summary(self.history.recent(KEEP_LINES, since), since), done)
 

@@ -1,3 +1,13 @@
+## Antivir 2.0.1
+
+Opravná verze.
+
+- **Oprava pádu programu**: když se během kontroly souborů (sken nebo souborový štít) stáhla nová pravidla YARA Forge, Antivir mohl spadnout. Nová pravidla se teď nejdřív uloží a teprve pak se začnou používat.
+- **Rychlejší úplný sken**: počet souborů pro procenta a odhad času se zjišťuje jen podle názvů a ještě před skenem. Dřív se soubory počítaly souběžně se skenem a každý se otevíral dvakrát, což sken zpomalovalo asi o čtvrtinu. Procenta se navíc ukážou hned na začátku.
+- Souhrn „Zatímco jste byli pryč“ zmizí, když se od minulého návratu nic nového nestalo (dřív zůstal starý).
+
+Instalace: stáhněte `Antivir-Setup-2.0.1.exe` níže. Nainstalované verze od 1.2.0 se aktualizují samy.
+
 ## Antivir 2.0.0
 
 Ochrana prohlížeče, přehlednější skenování a rychlejší start.

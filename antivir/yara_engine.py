@@ -107,12 +107,14 @@ class YaraEngine:
         except Exception:
             return False
 
-    def _save_cache(self, fingerprint: str) -> None:
-        if not self.cache_path or self.rules is None:
+    def _save_cache(self, fingerprint: str, rules) -> None:
+        """Uloží zkompilovaná pravidla. Musí proběhnout dřív, než se pravidla začnou používat:
+        ukládání pravidel, se kterými jiné vlákno právě kontroluje soubor, shodí libyara (segfault)."""
+        if not self.cache_path or rules is None:
             return
         try:
             self.cache_path.parent.mkdir(parents=True, exist_ok=True)
-            self.rules.save(str(self.cache_path))
+            rules.save(str(self.cache_path))
             self.cache_path.with_suffix(".json").write_text(
                 json.dumps({"fingerprint": fingerprint, "files": self.rule_files}), encoding="utf-8")
         except Exception as exc:
@@ -152,14 +154,15 @@ class YaraEngine:
             self.error = "žádná YARA pravidla"
             return
         try:
-            self.rules = yara.compile(filepaths=sources)
-            self.error = None
+            rules = yara.compile(filepaths=sources)
         except Exception as exc:
             self.rules = None
             self.error = str(exc)
             log.error("Kompilace YARA pravidel selhala: %s", exc)
             return
-        self._save_cache(fingerprint)
+        self._save_cache(fingerprint, rules)  # nejdřív uložit, teprve pak dát k použití
+        self.rules = rules
+        self.error = None
 
     def match_process(self, pid: int, timeout: int = 20) -> list[Finding]:
         """Prohledá paměť běžícího procesu (malware, který žije jen v paměti). Nálezy jsou vždy jen
