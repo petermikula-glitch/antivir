@@ -51,8 +51,13 @@ _DOWNLOAD = re.compile(rb"\sdownload\s*=|\.download\s*=|setAttribute\s*\(\s*[\"'
 _BLOB_DOWNLOAD = (re.compile(rb"new\s+Blob\s*\(", re.I), re.compile(rb"createObjectURL", re.I), _DOWNLOAD,
                   re.compile(rb"\batob\s*\(|Uint8Array\s*\(|charCodeAt", re.I))
 _MS_SAVE = re.compile(rb"msSaveOrOpenBlob|navigator\.msSaveBlob", re.I)
-# Velké stránky (knihovny grafů apod.) stahování umí – u nich musí být vložený i velký zakódovaný blok.
-_BIG_PAYLOAD = re.compile(rb"(?<![A-Za-z0-9+/])(?<!image/png;base64,)(?<!image/jpeg;base64,)[A-Za-z0-9+/]{60000,}")
+# Vložený soubor podle začátku v base64: MZ (program), PK (zip), Rar!, 7z, OLE (msi, doc), LNK.
+_DANGEROUS_B64 = (b"TVo", b"TVp", b"TVq", b"TVr", b"UEsDB", b"UmFyIR", b"N3q8ryc", b"0M8R4KGx", b"TAAAAAEUAg")
+_DANGEROUS_LITERAL = re.compile(rb"[\"'`](?:TV[o-r][A-Za-z0-9+/]|UEsDB|UmFyIR|N3q8ryc|0M8R4KGx|TAAAAAEUAg)")
+# Běžně vkládaná data: písma (TTF, OTF, WOFF, WOFF2), obrázky (PNG, JPEG, GIF, WebP, SVG), PDF, XML.
+_BENIGN_B64 = (b"AAEAAA", b"T1RUTw", b"d09GRg", b"d09GMg", b"iVBORw0", b"/9j/", b"R0lGOD", b"UklGR", b"PHN2Zy",
+               b"JVBERi", b"PD94bWwg")
+_CHARCODE_ARRAY = re.compile(rb"(?:\b(?:77\s*,\s*90|80\s*,\s*75\s*,\s*3\s*,\s*4)\s*,\s*)(?:\d{1,3}\s*,\s*){500,}")
 _FOREIGN_FORM = re.compile(rb"<foreignObject.*?<(?:form|iframe|input)", re.I | re.S)
 _BRANDS = re.compile(
     rb"microsoft|office\s*365|outlook|onedrive|sharepoint|docusign|adobe|dropbox|wetransfer|paypal|"
@@ -110,14 +115,35 @@ def _obfuscation(doc: _Doc) -> list[str]:
     return [label for (pattern, label), needles in zip(_OBFUSCATION, _OBF_NEEDLES) if doc.find(pattern, *needles)]
 
 
+def _embedded_payload(doc: _Doc, min_len: int) -> bool:
+    """Je ve stránce vložený zakódovaný soubor? Program/archiv (podle hlavičky) v řetězci libovolné délky,
+    nebo dlouhý blok neznámých (třeba zašifrovaných) dat. Písma, obrázky a PDF (např. knihovna pdfmake
+    s vloženým písmem) se nepočítají – webové aplikace je vkládají běžně."""
+    if _DANGEROUS_LITERAL.search(doc.text):
+        return True
+    for m in re.finditer(rb"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{%d,}" % min_len, doc.text):
+        run = m.group(0)
+        if run.startswith(_DANGEROUS_B64):
+            return True
+        before = doc.text[max(0, m.start() - 48):m.start()].lower()
+        if run.startswith(_BENIGN_B64) or b"data:image/" in before or b"data:font/" in before \
+                or b"font" in before:
+            continue
+        return True
+    return bool(_CHARCODE_ARRAY.search(doc.text))
+
+
 def _smuggling(doc: _Doc) -> bool:
-    found = (bool(doc.find(_DATA_PAYLOAD, b"data:application/")) and bool(doc.find(_DOWNLOAD, b"download"))) \
-        or bool(doc.find(_MS_SAVE, b"mssave")) \
+    """Stránka sama vyrobí a stáhne soubor. Odkaz data:application/(exe, zip…) ke stažení stačí; skript
+    s Blob/createObjectURL umí i běžné aplikace (export CSV, PDF) – u něj musí být vložený i soubor."""
+    if doc.find(_DATA_PAYLOAD, b"data:application/") and doc.find(_DOWNLOAD, b"download"):
+        return True
+    scripted = bool(doc.find(_MS_SAVE, b"mssave")) \
         or (all(n in doc.low for n in (b"blob", b"createobjecturl", b"download"))
             and all(p.search(doc.text) for p in _BLOB_DOWNLOAD))
-    if found and len(doc.text) > SMALL_HTML:
-        return bool(_BIG_PAYLOAD.search(doc.text))
-    return found
+    if not scripted:
+        return False
+    return _embedded_payload(doc, 60000 if len(doc.text) > SMALL_HTML else 4000)
 
 
 def _password(doc: _Doc) -> bool:

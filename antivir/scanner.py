@@ -142,6 +142,16 @@ def is_cloud_only(entry: os.DirEntry) -> bool:
     return bool(attrs & CLOUD_ATTRS)
 
 
+def program_files_dirs() -> list[str]:
+    dirs = [os.environ.get(k) for k in ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432")]
+    return [os.path.normcase(os.path.abspath(d)) + os.sep for d in dict.fromkeys(dirs) if d]
+
+
+def in_program_files(path: str) -> bool:
+    p = os.path.normcase(os.path.abspath(path))
+    return any(p.startswith(d) for d in program_files_dirs())
+
+
 def _verdict(findings: list[Finding]) -> str:
     if any(f.severity == MALWARE for f in findings):
         return MALWARE
@@ -266,6 +276,12 @@ class Scanner:
                 if detected:
                     findings.append(Finding(MALWARE, "defender", threat or "hrozba"))
         verdict = _verdict(findings)
+        if verdict == SUSPICIOUS and all(f.engine == "makro" for f in findings) and in_program_files(path):
+            # Doplňky Office nainstalované do Program Files (Analytické nástroje, Řešitel…) makra spouštějí
+            # záměrně a zapisovat tam smí jen správce. Makrový malware přichází v dokumentech od uživatelů.
+            log.info("Podezření u %s zrušeno – doplněk v Program Files (%s)", path,
+                     "; ".join(str(f) for f in findings))
+            return ScanResult(path, CLEAN, [], sha256=sha)
         if verdict == SUSPICIOUS and not any(f.engine in ("signatura", "ovladače") for f in findings):
             # (Zranitelné ovladače bývají platně podepsané i Microsoftem – podpis je neomlouvá.)
             # Podezření z heuristiky/YARA u souboru platně podepsaného Microsoftem je téměř jistě omyl.

@@ -12,6 +12,12 @@ Skenování:
 - **Soubory jen v cloudu se přeskakují** (OneDrive, iCloud, Dropbox – „k dispozici online“). Jejich přečtení by je celé stáhlo z internetu, takže úplný sken stahoval celý cloudový disk a byl velmi pomalý. Zkontrolují se, až se stáhnou a otevřou (souborový štít).
 - „Vyčistit seznam“ během skenu vynuluje i počet nálezů, takže počet odpovídá seznamu. Nálezy zůstanou v historii událostí.
 
+Méně planých poplachů při úplném skenu:
+
+- **Webové aplikace s exportem souborů** (např. do PDF s vloženým písmem) se už nehlásí jako „Podvodná stránka HTML: HTML smuggling“. Hlásí se jen stránky, které mají v sobě vložený program, archiv nebo neznámá zakódovaná data.
+- **Knihovny s tečkou v názvu** (`Aspose.Pdf.dll`, `Patagames.Pdf.dll`) a zástupce, které Windows sám vytváří ve složce Poslední soubory (`soubor.zip.lnk`), se už nehlásí jako „dvojitá přípona“.
+- **Doplňky Office v Program Files** (Analytické nástroje, Řešitel) se už nehlásí jako podezřelá makra.
+
 ## Antivir 2.0.4
 
 Microsoft Defender odstraňoval Antivir.exe jako hrozbu (**Behavior:Win32/Execution.A!ml** – „provádí příkazy zadané útočníkem“). Defender ho takto vyhodnotil podle chování programu. Antivir jako nepodepsaný a málo rozšířený program dělal několik věcí, které se běžně vyskytují u malwaru. Ty jsou teď odstraněné:

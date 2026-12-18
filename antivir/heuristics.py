@@ -75,13 +75,21 @@ SCRIPT_THRESHOLD = 4
 MAX_SCRIPT_BYTES = 2 * 1024 * 1024
 
 
+def _in_recent(path: str) -> bool:
+    low = str(path).replace("/", "\\").lower()
+    return "\\microsoft\\windows\\recent\\" in low
+
+
 def check_name(path: str) -> list[Finding]:
     name = PurePath(path).name
     findings = []
     if RTLO in name:
         findings.append(Finding(SUSPICIOUS, "heuristika", "skrytá přípona (znak RTLO v názvu)"))
     suffixes = [s.lower() for s in PurePath(name).suffixes]
-    if len(suffixes) >= 2 and suffixes[-1] in EXECUTABLE_EXT and suffixes[-2] in DECOY_EXT:
+    # Knihovny .dll se nespouštějí dvojklikem a tečky v názvu mají běžně (Aspose.Pdf.dll, System.Zip.dll);
+    # zástupce ve složce Poslední soubory (soubor.zip.lnk) vytváří Windows sám.
+    benign = suffixes[-1:] == [".dll"] or (suffixes[-1:] == [".lnk"] and _in_recent(path))
+    if len(suffixes) >= 2 and suffixes[-1] in EXECUTABLE_EXT and suffixes[-2] in DECOY_EXT and not benign:
         findings.append(
             Finding(SUSPICIOUS, "heuristika", f"dvojitá přípona „{suffixes[-2]}{suffixes[-1]}“")
         )

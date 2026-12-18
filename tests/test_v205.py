@@ -135,3 +135,55 @@ def test_scan_cancel_does_not_wait_for_slow_file(tmp_path, monkeypatch):
     release.set()
     assert not t.is_alive() and elapsed < 3
     assert result["s"].cancelled
+
+
+# ------------------------------------------------------------- plané poplachy
+def test_html_export_app_with_fonts_is_not_smuggling():
+    """Webová aplikace s exportem do PDF (pdfmake: Blob + createObjectURL + vložené písmo) není HTML smuggling."""
+    from antivir import phishing
+
+    font = b"AAEAAAASAQAABAAgR0RFRgBKAAQ" + b"QUJD" * 3000  # TrueType v base64
+    app = (b"<html><body><script>var vfs={'Roboto-Regular.ttf':'" + font + b"'};"
+           b"function pdf(){var b=new Blob([new Uint8Array(atob(x))]);var a=document.createElement('a');"
+           b"a.href=URL.createObjectURL(b);a.download='rezim.pdf';a.click();}</script></body></html>")
+    assert phishing.check_phishing("index.html", app) == []
+    big = app.replace(b"<script>", b"<script>" + b"var y=1;" * (phishing.SMALL_HTML // 8 + 10), 1)
+    assert phishing.check_phishing("index.html", big) == []
+    # vložený program (MZ) nebo neznámý dlouhý blok se hlásí dál
+    exe = app.replace(font, b"TVqQAAMAAAAEAAAA" + b"QUJD" * 3000)
+    assert "smuggling" in phishing.check_phishing("index.html", exe)[0].name
+    unknown = app.replace(font, b"x9Fk" + b"Qk1q" * 3000)
+    assert "smuggling" in phishing.check_phishing("index.html", unknown)[0].name
+    codes = app.replace(font, b"").replace(b"var vfs", b"var d=[77,90," + b"144," * 600 + b"0];var vfs")
+    assert "smuggling" in phishing.check_phishing("index.html", codes)[0].name
+
+
+def test_double_extension_false_positives():
+    from antivir.heuristics import check_name
+
+    assert check_name(r"C:\Program Files (x86)\Brother\iPrint&Scan\Aspose.Pdf.dll") == []
+    assert check_name(r"C:\Users\p\AppData\Roaming\Microsoft\Windows\Recent\deploy-fixed.zip.lnk") == []
+    assert check_name(r"C:\Users\p\Downloads\faktura.pdf.exe")  # skutečná past dál
+    assert check_name(r"C:\Users\p\Desktop\foto.jpg.lnk")
+
+
+def test_office_addin_macro_in_program_files(tmp_path, monkeypatch):
+    from antivir import scanner as sc
+    from antivir.heuristics import SUSPICIOUS, Finding
+
+    from antivir.signatures import SignatureDB
+
+    scanner = _scanner(tmp_path, monkeypatch)
+    scanner.sigdb = SignatureDB(tmp_path / "sig.db")
+    pf = tmp_path / "Program Files"
+    office = pf / "Microsoft Office" / "root" / "Office16"
+    office.mkdir(parents=True)
+    users = tmp_path / "Users"
+    users.mkdir()
+    monkeypatch.setenv("ProgramFiles", str(pf))
+    monkeypatch.setattr(sc, "check_macros",
+                        lambda path, data: [Finding(SUSPICIOUS, "makro", "Makro spouští programy")])
+    for folder in (office, users):
+        (folder / "SOLVER.XLAM").write_bytes(b"PK\x03\x04 doplnek")
+    assert scanner.scan_file(str(office / "SOLVER.XLAM")).verdict == sc.CLEAN
+    assert scanner.scan_file(str(users / "SOLVER.XLAM")).verdict == sc.SUSPICIOUS
