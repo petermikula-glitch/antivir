@@ -317,9 +317,11 @@ def test_install_script_and_result(tmp_path, monkeypatch):
     from antivir import selfupdate
 
     monkeypatch.setenv("ANTIVIR_HOME", str(tmp_path / "home"))
-    script = selfupdate.install_script(Path("C:/Users/Petr O'Žák/Setup.exe"), 4321, "C:/Program/Antivir.exe", "9.9.9")
+    setup = Path("C:/Users/Petr O'Žák/Setup.exe")
+    script = selfupdate.install_script(setup, 4321, "C:/Program/Antivir.exe", "9.9.9")
     assert "$pidToWait = 4321" in script
-    assert "'C:/Users/Petr O''Žák/Setup.exe'" in script          # apostrof v cestě je zdvojený
+    assert "'" + str(setup).replace("'", "''") + "'" in script     # apostrof v cestě je zdvojený
+    assert "O''Žák" in script
     assert "/CLOSEAPPLICATIONS" in script and "WaitForExit" in script and "-Wait " not in script
     assert "TryOpenExisting('Local\\AntivirSingleInstance'" in script
     assert "__" not in script.replace("__init__", "")             # žádný nenahrazený zástupný text
