@@ -78,11 +78,15 @@ def list_updates(timeout: int = 180) -> list[AppUpdate]:
     return parse_winget_upgrade(proc.stdout.decode("utf-8", errors="replace"))
 
 
-def upgrade_command(exe: str, ids: list | None = None) -> str:
+def upgrade_command(exe: str, ids: list | None = None, interactive: bool = False) -> str:
     """Celý příkazový řádek pro cmd.exe. Skládá se ručně: subprocess by vnitřní uvozovky zapsal
     jako \\" (pravidla programů v C), kterým cmd.exe nerozumí – hlásil pak, že příkaz „\\"…winget.EXE\\"“
-    nezná. S přepínačem /s cmd.exe odstraní jen první a poslední uvozovku a zbytek provede doslova."""
-    common = "--accept-package-agreements --accept-source-agreements --silent"
+    nezná. S přepínačem /s cmd.exe odstraní jen první a poslední uvozovku a zbytek provede doslova.
+
+    interactive=True: instalátor ukáže svého průvodce (pro instalátory, které se v tichém režimu
+    zaseknou – čekají na odpověď, kterou bez okna nikdo nedá)."""
+    common = "--accept-package-agreements --accept-source-agreements " + ("--interactive" if interactive
+                                                                          else "--silent")
     if ids:
         parts = []
         for item in ids:
@@ -97,14 +101,26 @@ def upgrade_command(exe: str, ids: list | None = None) -> str:
     return f'cmd.exe /s /c "title Antivir - aktualizace aplikací & {cmds} & echo. & pause"'
 
 
-def upgrade(ids: list | None = None) -> subprocess.Popen | None:
+def upgrade(ids: list | None = None, interactive: bool = False) -> subprocess.Popen | None:
     """Spustí aktualizaci ve viditelném okně (uživatel vidí průběh a případné dotazy UAC)."""
     exe = winget_path()
     if not exe:
         return None
     flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
     # Řetězec, ne seznam: ve Windows ho Popen předá beze změny (viz upgrade_command).
-    return subprocess.Popen(upgrade_command(exe, ids), creationflags=flags)
+    return subprocess.Popen(upgrade_command(exe, ids, interactive), creationflags=flags)
+
+
+TIMEOUT_TEXT = "vypršel čas"
+
+
+def upgrade_all_targets(updates: list[AppUpdate], exclude: list[str]) -> list[AppUpdate] | None:
+    """Co aktualizovat tlačítkem „Aktualizovat vše“: None = všechno (winget --all), jinak seznam bez
+    vynechaných aplikací. (Aplikace se zkráceným ID nejde jednotlivě aktualizovat – vynechají se.)"""
+    skip = {e.lower() for e in exclude or []}
+    if not any(u.id.lower() in skip for u in updates):
+        return None
+    return [u for u in updates if u.id.lower() not in skip and u.id_complete]
 
 
 def auto_candidates(updates: list[AppUpdate], exclude: list[str]) -> list[AppUpdate]:
@@ -120,7 +136,39 @@ def auto_candidates(updates: list[AppUpdate], exclude: list[str]) -> list[AppUpd
     return result
 
 
-def upgrade_quiet(items: list[AppUpdate], timeout_each: int = 900, runner=subprocess.run,
+def run_tree(cmd: list[str], timeout: float | None = None, **kw) -> subprocess.CompletedProcess:
+    """Jako subprocess.run, ale při vypršení času ukončí i procesy, které příkaz spustil.
+
+    winget spouští instalátor jako svůj podproces. subprocess.run by po vypršení času ukončil jen winget
+    a zaseknutý instalátor by dál neviditelně běžel (a blokoval další instalace)."""
+    kw.pop("capture_output", None)
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kw)
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        kill_tree(proc.pid)
+        proc.kill()
+        proc.communicate()
+        raise
+    return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+
+
+def kill_tree(pid: int) -> None:
+    try:
+        import psutil
+
+        parent = psutil.Process(pid)
+        children = parent.children(recursive=True)
+    except Exception:
+        return
+    for child in children:
+        try:
+            child.kill()
+        except Exception:
+            pass
+
+
+def upgrade_quiet(items: list[AppUpdate], timeout_each: int = 900, runner=run_tree,
                   exe: str | None = None) -> list[tuple[AppUpdate, bool, str]]:
     """Tichá aktualizace na pozadí (bez okna). Vrací [(aplikace, úspěch, popis)]."""
     exe = exe or winget_path()
@@ -136,7 +184,7 @@ def upgrade_quiet(items: list[AppUpdate], timeout_each: int = 900, runner=subpro
             proc = runner(cmd, capture_output=True, stdin=subprocess.DEVNULL, timeout=timeout_each,
                           creationflags=NO_WINDOW)
         except subprocess.TimeoutExpired:
-            results.append((item, False, "vypršel čas"))
+            results.append((item, False, TIMEOUT_TEXT))
             continue
         except OSError as exc:
             results.append((item, False, str(exc)))

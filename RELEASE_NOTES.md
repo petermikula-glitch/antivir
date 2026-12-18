@@ -1,3 +1,11 @@
+## Antivir 2.0.5
+
+Aktualizace aplikací (Nástroje → Aktualizace aplikací):
+
+- **Nové tlačítko „S průvodcem instalátoru“.** Některé velké instalátory (např. Brother iPrint&Scan) se v tichém režimu zaseknou, protože čekají na odpověď, kterou bez okna nikdo nedá. S průvodcem ukážou své okno a instalaci dokončíte podle něj.
+- **Vynechané aplikace** (tlačítko „Vynechat / zahrnout“) se už nepřeskakují jen při automatické aktualizaci, ale i při „Aktualizovat vše“.
+- **Zaseknutý instalátor při automatické aktualizaci** se po 15 minutách ukončí i se všemi svými procesy. Dřív zůstal neviditelně běžet a blokoval další instalace. Aplikace se pak sama vynechá z automatiky a Antivir doporučí aktualizovat ji s průvodcem.
+
 ## Antivir 2.0.4
 
 Microsoft Defender odstraňoval Antivir.exe jako hrozbu (**Behavior:Win32/Execution.A!ml** – „provádí příkazy zadané útočníkem“). Defender ho takto vyhodnotil podle chování programu. Antivir jako nepodepsaný a málo rozšířený program dělal několik věcí, které se běžně vyskytují u malwaru. Ty jsou teď odstraněné:
