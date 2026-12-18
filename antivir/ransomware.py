@@ -268,6 +268,11 @@ class RansomwareGuard:
         self._alert_cooldown = 60.0
         self.folders: list[str] = []
         self.culprit_finder: Callable[[list[str]], list[Culprit]] = find_culprits
+        # Řízený přístup ke složkám (Defender) zakazuje neznámým programům měnit chráněné složky a každý
+        # pokus oznámí. Dokud Antivir není mezi povolenými, návnady nevytváří ani nemaže, jen hlídá ty,
+        # které už existují.
+        self.cfa_check: Callable[[], bool] = _cfa_blocks_us
+        self.cfa_blocked = False
 
     @property
     def available(self) -> bool:
@@ -281,34 +286,56 @@ class RansomwareGuard:
     def deploy_canaries(self, folders: list[str]) -> int:
         count = 0
         digest = hashlib.sha256(CANARY_CONTENT).hexdigest()
+        self.cfa_blocked = self._cfa_blocked()
         for folder in folders:
             for name in CANARY_NAMES:
                 path = os.path.join(folder, name)
                 try:
-                    if not os.path.exists(path) or _read(path) != CANARY_CONTENT:
-                        if IS_WINDOWS and os.path.exists(path):
+                    exists = os.path.exists(path)
+                    intact = exists and _read(path) == CANARY_CONTENT
+                    if self.cfa_blocked:
+                        if intact:  # existující návnadu hlídat lze i bez zápisu
+                            self._canaries[os.path.normcase(path)] = digest
+                            count += 1
+                        continue
+                    if not intact:
+                        if IS_WINDOWS and exists:
                             _set_attrs(path, 0x80)  # odebrat skrytí, aby šlo přepsat
                         with open(path, "wb") as fh:
                             fh.write(CANARY_CONTENT)
-                    if IS_WINDOWS:
-                        _set_attrs(path, 0x2 | 0x4)  # skrytý + systémový
+                    if IS_WINDOWS and (_get_attrs(path) & 0x6) != 0x6:
+                        _set_attrs(path, 0x2 | 0x4)  # skrytý + systémový (jen když ještě není)
                     self._canaries[os.path.normcase(path)] = digest
                     count += 1
                 except OSError as exc:
                     log.debug("Návnadu %s nelze vytvořit: %s", path, exc)
+        if self.cfa_blocked:
+            log.info("Řízený přístup ke složkám nedovoluje Antiviru měnit chráněné složky – nové návnady se "
+                     "nevytvářejí (hlídá se %d existujících)", count)
         return count
 
+    def _cfa_blocked(self) -> bool:
+        try:
+            return bool(self.cfa_check())
+        except Exception as exc:
+            log.debug("Stav řízeného přístupu ke složkám: %s", exc)
+            return False
+
     def remove_canaries(self, folders: list[str]) -> None:
+        self._canaries.clear()
+        if self._cfa_blocked():
+            return  # mazání by Defender zablokoval a oznámil
         for folder in folders:
             for name in CANARY_NAMES:
                 path = os.path.join(folder, name)
+                if not os.path.exists(path):
+                    continue
                 try:
                     if IS_WINDOWS:
                         _set_attrs(path, 0x80)
                     os.remove(path)
                 except OSError:
                     pass
-        self._canaries.clear()
 
     def _canary_tampered(self, path: str) -> bool:
         key = os.path.normcase(path)
@@ -412,6 +439,19 @@ class RansomwareGuard:
 def _read(path: str) -> bytes:
     with open(path, "rb") as fh:
         return fh.read()
+
+
+def _cfa_blocks_us() -> bool:
+    from . import defender
+
+    return defender.cfa_blocks(defender.app_exe())
+
+
+def _get_attrs(path: str) -> int:
+    import ctypes
+
+    attrs = ctypes.windll.kernel32.GetFileAttributesW(str(path))
+    return 0 if attrs == 0xFFFFFFFF else attrs
 
 
 def _set_attrs(path: str, attrs: int) -> None:

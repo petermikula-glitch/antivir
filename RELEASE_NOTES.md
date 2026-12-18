@@ -1,3 +1,13 @@
+## Antivir 2.0.3
+
+Antivir a zpřísněný Microsoft Defender si už nepřekážejí.
+
+- **Aktualizace při úrovni ochrany „Maximální“**: pravidlo Defenderu „Blokovat neznámé a nové programy“ blokovalo instalátor nové verze Antiviru, protože je pár hodin po vydání „neznámý“. Antivir si teď při zpřísnění Defenderu povolí svou složku a složku s aktualizacemi. Výjimka platí jen pro pravidla ASR, antivirová kontrola Defenderu dál běží. Instalátor se rozbaluje do složky s aktualizacemi a zástupce na ploše při aktualizaci nepřepisuje.
+- **Řízený přístup ke složkám**: Defender hlásil „Neautorizované změny jsou blokovány … Antivir.exe“, protože Antivir zakládal návnadové soubory v Dokumentech a na Ploše. Dokud Antivir není mezi povolenými programy, nové návnady nevytváří ani nemaže a hlídá jen ty, které už existují. Když Antivir řízený přístup sám zapíná, rovnou se v něm povolí.
+- Kdo už má Defender zpřísněný, uvidí v **Kontrole zabezpečení** položku „Zpřísněný Defender blokuje Antivir“ s tlačítkem **Povolit Antivir**. Stejné tlačítko je i na stránce Microsoft Defender → Pravidla ASR. Windows se zeptá na oprávnění správce.
+
+Instalace: stáhněte `Antivir-Setup-2.0.3.exe` níže. Pokud ho Defender zablokuje, nastavte na stránce Microsoft Defender → Pravidla ASR pravidlo „Blokovat neznámé a nové programy (podle reputace)“ na „Varovat“, nebo nejdřív klikněte na „Povolit Antivir a jeho aktualizace“.
+
 ## Antivir 2.0.2
 
 Oprava automatické aktualizace programu a aktualizace aplikací.

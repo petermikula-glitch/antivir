@@ -187,9 +187,26 @@ def apply_profile(profile: str, status: DefenderStatus | None = None) -> tuple[b
                  + " -AttackSurfaceReductionRules_Actions " + ",".join(["Enabled"] * len(rules)))
     if p["cfa"]:
         steps.append("Set-MpPreference -EnableControlledFolderAccess Enabled")
+    exe = defender.app_exe()
+    if exe:  # zpřísněný Defender nesmí blokovat Antivir samotný ani jeho aktualizace
+        steps += defender.allow_self_steps(exe)
     ok, errors = _run_admin_steps(steps)
+    if ok and exe and not any("ControlledFolderAccessAllowed" in e or "AttackSurfaceReductionOnly" in e
+                              for e in errors):
+        defender.mark_cfa_allowed(exe)
     log.info("Zpřísnění Defenderu (%s): %s %s", profile, "OK" if ok else "zrušeno", "; ".join(errors))
     return ok, errors
+
+
+def allow_self() -> tuple[bool, list[str]]:
+    """Povolí Antivir ve zpřísněném Defenderu (řízený přístup ke složkám, pravidlo reputace)."""
+    exe = defender.app_exe()
+    if not exe:
+        return False, ["funguje jen v nainstalovaném programu"]
+    ok, errors = _run_admin_steps(defender.allow_self_steps(exe))
+    if ok and not errors:
+        defender.mark_cfa_allowed(exe)
+    return ok and not errors, errors
 
 
 def revert() -> tuple[bool, list[str]]:
