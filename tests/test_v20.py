@@ -371,3 +371,39 @@ def test_install_script_runs(tmp_path, monkeypatch):
             break
         time.sleep(0.2)
     assert "--minimized" in (tmp_path / "app.txt").read_text()
+
+
+def test_upgrade_command_quoting(monkeypatch):
+    """Příkaz pro cmd.exe nesmí obsahovat \\" (cmd.exe ho bere doslova: „'\\"…winget.EXE\\"' is not recognized“)."""
+    from antivir import software_updater as su
+    exe = r"C:\Users\x y\AppData\Local\Microsoft\WindowsApps\winget.EXE"
+    line = su.upgrade_command(exe, [su.AppUpdate("Chrome", "Google.Chrome", "1", "2", "winget"),
+                                    "Mozilla.Firefox", "zlé&id", "Dlouhé.ID…"])
+    assert '\\"' not in line
+    assert line.startswith('cmd.exe /s /c "title ') and line.endswith('& pause"')
+    assert f'"{exe}" upgrade --id "Google.Chrome" --exact --source winget' in line
+    assert '--id "Mozilla.Firefox"' in line
+    assert "zlé" not in line and "Dlouhé" not in line
+    assert "--all" in su.upgrade_command(exe)
+    calls = []
+    monkeypatch.setattr(su, "winget_path", lambda: exe)
+    monkeypatch.setattr(su.subprocess, "Popen", lambda cmd, **kw: calls.append(cmd))
+    su.upgrade(["Mozilla.Firefox"])
+    assert isinstance(calls[0], str) and calls[0] == su.upgrade_command(exe, ["Mozilla.Firefox"])
+
+
+@win
+def test_upgrade_command_runs_in_cmd(tmp_path):
+    """Skutečný cmd.exe: falešný winget ve složce s mezerou se musí spustit s očekávanými argumenty."""
+    import subprocess
+    from antivir import software_updater as su
+    d = tmp_path / "Windows Apps"
+    d.mkdir()
+    out = tmp_path / "args.txt"
+    fake = d / "winget.bat"
+    fake.write_text(f'@echo %* >> "{out}"\r\n', encoding="ascii")
+    subprocess.run(su.upgrade_command(str(fake), ["Google.Chrome", "Mozilla.Firefox"]),
+                   input=b"\r\n\r\n", timeout=60, capture_output=True)
+    text = out.read_text()
+    assert 'upgrade --id "Google.Chrome" --exact' in text
+    assert 'upgrade --id "Mozilla.Firefox" --exact' in text
