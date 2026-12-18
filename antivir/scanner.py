@@ -133,6 +133,15 @@ class ScanSummary:
     cancelled: bool = False
 
 
+# Soubory „k dispozici online“ (OneDrive, iCloud, Dropbox…): data nejsou na disku, přečtení je stáhne.
+CLOUD_ATTRS = 0x400000 | 0x40000 | 0x1000  # RECALL_ON_DATA_ACCESS | RECALL_ON_OPEN | OFFLINE
+
+
+def is_cloud_only(entry: os.DirEntry) -> bool:
+    attrs = getattr(entry.stat(follow_symlinks=False), "st_file_attributes", 0)
+    return bool(attrs & CLOUD_ATTRS)
+
+
 def _verdict(findings: list[Finding]) -> str:
     if any(f.severity == MALWARE for f in findings):
         return MALWARE
@@ -290,11 +299,17 @@ class Scanner:
             or head == b"Rar!" or head == b"\xd0\xcf\x11\xe0"
 
     def iter_files(self, targets: Iterable[str], seen: list | None = None,
-                   check_content: bool = True) -> Iterator[str]:
+                   check_content: bool = True, cancel: Callable[[], bool] | None = None) -> Iterator[str]:
         """Soubory ke kontrole. `seen` = [počet] – započítá každý prošlý soubor (i ten, který se pak
-        nekontroluje); `check_content=False` vrací všechny soubory bez čtení hlaviček (rychlé počítání)."""
+        nekontroluje); `check_content=False` vrací všechny soubory bez čtení hlaviček (rychlé počítání).
+
+        Soubory jen v cloudu (OneDrive, iCloud, Dropbox – „k dispozici online“) se přeskakují: přečtení by je
+        celé stáhlo z internetu (sken by stahoval celý cloudový disk a nešel by zastavit). Zkontrolují se,
+        až se stáhnou a otevřou (souborový štít). `cancel` se kontroluje u každého souboru."""
         exclusions = list(self.settings.get("exclusions") or []) + [str(quarantine_dir())]
         for target in targets:
+            if cancel is not None and cancel():
+                return
             if self._excluded(target, exclusions):
                 continue
             if os.path.isfile(target):
@@ -302,27 +317,56 @@ class Scanner:
                     seen[0] += 1
                 yield target
                 continue
-            for root, dirs, files in os.walk(target, onerror=lambda e: None):
-                dirs[:] = [d for d in dirs
-                           if not os.path.islink(os.path.join(root, d))
-                           and not self._excluded(os.path.join(root, d), exclusions)]
-                for name in files:
-                    full = os.path.join(root, name)
-                    if os.path.islink(full) or self._excluded(full, exclusions):
+            stack = [target]
+            while stack:
+                folder = stack.pop()
+                try:
+                    with os.scandir(folder) as it:
+                        entries = sorted(it, key=lambda e: e.name)
+                except OSError:
+                    continue
+                subdirs = []
+                for entry in entries:
+                    if cancel is not None and cancel():
+                        return
+                    try:
+                        if entry.is_symlink():
+                            continue
+                        is_dir = entry.is_dir(follow_symlinks=False)
+                        if is_dir:
+                            if not self._excluded(entry.path, exclusions):
+                                subdirs.append(entry.path)
+                            continue
+                        if not entry.is_file(follow_symlinks=False):
+                            continue
+                        cloud = is_cloud_only(entry)
+                    except OSError:
+                        continue
+                    full = entry.path
+                    if self._excluded(full, exclusions):
                         continue
                     if seen is not None:
                         seen[0] += 1
+                    if cloud:
+                        continue
                     if not check_content or self._wanted(full):
                         yield full
+                stack.extend(reversed(subdirs))
 
     def count_files(self, targets: Iterable[str], cancel: Callable[[], bool] | None = None) -> int | None:
         """Kolik souborů sken projde (jen názvy, bez otevírání souborů). None = přerušeno."""
         n = 0
-        for _ in self.iter_files(targets, check_content=False):
+        stopped = []
+
+        def stop() -> bool:
+            if cancel is not None and cancel():
+                stopped.append(True)
+                return True
+            return False
+
+        for _ in self.iter_files(targets, check_content=False, cancel=stop):
             n += 1
-            if cancel is not None and n % 500 == 0 and cancel():
-                return None
-        return n
+        return None if stopped else n
 
     def scan_workers(self) -> int:
         """Počet souběžně kontrolovaných souborů (čtení disku, otisk i YARA uvolňují GIL)."""
@@ -395,30 +439,35 @@ class Scanner:
                 return True
             return False
 
+        stop = (lambda: cancel.is_set()) if cancel is not None else None
         if workers <= 1:
-            for path in self.iter_files(targets, seen):
+            for path in self.iter_files(targets, seen, cancel=stop):
                 if cancelled():
                     break
                 handle(*self._scan_one(path, cache, generation, use_defender))
+            cancelled()
         else:
             from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
-            with ThreadPoolExecutor(workers, thread_name_prefix="scan") as pool:
-                pending: set = set()
-                for path in self.iter_files(targets, seen):
+            pool = ThreadPoolExecutor(workers, thread_name_prefix="scan")
+            pending: set = set()
+            try:
+                for path in self.iter_files(targets, seen, cancel=stop):
                     if cancelled():
                         break
                     pending.add(pool.submit(self._scan_one, path, cache, generation, use_defender))
-                    if len(pending) >= workers * 4:
-                        done, pending = wait(pending, return_when=FIRST_COMPLETED)
+                    while len(pending) >= workers * 4 and not cancelled():
+                        done, pending = wait(pending, timeout=0.5, return_when=FIRST_COMPLETED)
                         for fut in done:
                             handle(*fut.result())
-                if summary.cancelled:
-                    for fut in pending:
-                        fut.cancel()
-                for fut in pending:
-                    if not fut.cancelled():
+                while pending and not cancelled():
+                    done, pending = wait(pending, timeout=0.5, return_when=FIRST_COMPLETED)
+                    for fut in done:
                         handle(*fut.result())
+            finally:
+                # Po zastavení se nečeká na rozečtené soubory (velký soubor nebo soubor z cloudu se může
+                # číst dlouho) – vlákna doběhnou na pozadí a jejich výsledky se zahodí.
+                pool.shutdown(wait=not summary.cancelled, cancel_futures=True)
         if cache is not None:
             cache.flush()
         summary.duration = time.monotonic() - start

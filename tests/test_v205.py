@@ -62,3 +62,76 @@ def test_quiet_timeout_text():
 
     (res,) = su.upgrade_quiet([_upd("Brother", "Brother.iPrintScan")], runner=runner, exe="winget.exe")
     assert res[1] is False and res[2] == su.TIMEOUT_TEXT
+
+
+# ---------------------------------------------------------------- zastavení skenu
+def _scanner(tmp_path, monkeypatch):
+    monkeypatch.setenv("ANTIVIR_HOME", str(tmp_path / "home"))
+    from antivir.config import Settings
+    from antivir.scanner import Scanner
+
+    return Scanner(Settings(tmp_path / "s.json"), None, None)
+
+
+def test_cloud_only_files_skipped():
+    from types import SimpleNamespace
+
+    from antivir.scanner import is_cloud_only
+
+    def entry(attrs):
+        return SimpleNamespace(stat=lambda follow_symlinks=False: SimpleNamespace(st_file_attributes=attrs))
+
+    assert is_cloud_only(entry(0x400000 | 0x20))  # OneDrive/iCloud „k dispozici online“
+    assert is_cloud_only(entry(0x1000))           # offline
+    assert not is_cloud_only(entry(0x20))         # běžný soubor
+    assert not is_cloud_only(SimpleNamespace(stat=lambda follow_symlinks=False: SimpleNamespace()))  # Linux
+
+
+def test_iter_files_stops_immediately(tmp_path, monkeypatch):
+    scanner = _scanner(tmp_path, monkeypatch)
+    d = tmp_path / "data"
+    d.mkdir()
+    for i in range(50):
+        (d / f"f{i}.txt").write_text("x")
+    seen = [0]
+    calls = {"n": 0}
+
+    def cancel():
+        calls["n"] += 1
+        return calls["n"] > 10
+
+    files = list(scanner.iter_files([str(d)], seen, check_content=False, cancel=cancel))
+    assert len(files) < 12 and seen[0] < 12
+
+
+def test_scan_cancel_does_not_wait_for_slow_file(tmp_path, monkeypatch):
+    """Zastavení nečeká, až se dočte pomalý soubor (cloud, síťový disk) – dřív tlačítko Zastavit nereagovalo."""
+    import threading
+
+    scanner = _scanner(tmp_path, monkeypatch)
+    d = tmp_path / "data"
+    d.mkdir()
+    for i in range(40):
+        (d / f"f{i}.exe").write_bytes(b"MZ" + bytes([i]))
+    release = threading.Event()
+    started = threading.Event()
+
+    def slow(path, cache, generation, use_defender):
+        started.set()
+        release.wait(20)
+        return path, None
+
+    monkeypatch.setattr(scanner, "_scan_one", slow)
+    cancel = threading.Event()
+    result = {}
+    t = threading.Thread(target=lambda: result.setdefault("s", scanner.scan_paths([str(d)], cancel=cancel,
+                                                                                    workers=3, use_cache=False)))
+    t.start()
+    assert started.wait(5)
+    t0 = time.monotonic()
+    cancel.set()
+    t.join(5)
+    elapsed = time.monotonic() - t0
+    release.set()
+    assert not t.is_alive() and elapsed < 3
+    assert result["s"].cancelled

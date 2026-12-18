@@ -676,6 +676,9 @@ class ScanPage(Page):
     def cancel(self):
         self._cancel.set()
         self._pending.clear()
+        if self.is_scanning:
+            self.stop_btn.configure(state="disabled")
+            self.title_lbl.configure(text=f"{self._label} se zastavuje…")
 
     def _set_scanning(self, scanning: bool) -> None:
         for b in self.buttons:
@@ -798,7 +801,10 @@ class ScanPage(Page):
     def clear(self) -> None:
         self.tree.delete(*self.tree.get_children())
         self._results.clear()
-        if not self.is_scanning:
+        self._found = 0  # počet má odpovídat seznamu (nálezy zůstanou v historii událostí)
+        if self.is_scanning:
+            self._show_threats()
+        else:
             self.threat_lbl.configure(text="")
 
     def quarantine_selected(self) -> None:
