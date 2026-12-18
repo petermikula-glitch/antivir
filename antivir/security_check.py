@@ -287,16 +287,16 @@ def evaluate(data: dict) -> list[Check]:
                                 "Obrázky a další složky (silná ochrana proti ransomwaru). Některé programy "
                                 "bude potřeba povolit ručně.", "Zapnout"))
         exe = defender.app_exe()
-        if exe and (cfa == 1 or data.get("asr_rep") == 1) and not defender.self_allowed(exe):
-            what = []
-            if cfa == 1:
-                what.append("řízený přístup ke složkám mu nedovolí přesouvat hrozby z Dokumentů či Plochy do "
-                            "karantény a vytvářet návnady proti ransomwaru")
-            if data.get("asr_rep") == 1:
-                what.append("pravidlo „Blokovat neznámé a nové programy“ zablokuje instalátor nové verze")
-            checks.append(Check("defender_self", "Zpřísněný Defender blokuje Antivir", WARN,
-                                _sentence("; ".join(what)) + ". Povolte Antivir (jen jeho složku a "
-                                "aktualizace).", "Povolit Antivir"))
+        if exe and cfa == 1 and not defender.self_allowed(exe):
+            checks.append(Check("defender_self", "Řízený přístup ke složkám blokuje Antivir", WARN,
+                                "Antivir nemůže přesouvat hrozby z Dokumentů či Plochy do karantény a vytvářet "
+                                "návnady proti ransomwaru (Windows při tom hlásí „Neautorizované změny jsou "
+                                "blokovány“). Povolte ho.", "Povolit Antivir"))
+        if data.get("asr_rep") == 1:
+            checks.append(Check("asr_reputation", "Pravidlo „Blokovat neznámé a nové programy“", INFO,
+                                "Blokuje bez možnosti spuštění i nové verze legitimních programů, včetně "
+                                "aktualizací Antiviru. Doporučeno přepnout na „Varovat“ – neznámý program pak "
+                                "půjde po upozornění spustit.", "Přepnout na Varovat"))
         pua = data.get("pua")
         if pua == 1:
             checks.append(Check("pua", "Blokování nežádoucích aplikací", OK, "Zapnuto."))
@@ -568,10 +568,6 @@ SETTINGS_URI = {
 }
 
 
-def _sentence(text: str) -> str:
-    return text[:1].upper() + text[1:]
-
-
 def fix(check_id: str) -> bool:
     """Provede opravu. True = provedeno (nebo otevřeno nastavení)."""
     if check_id == "bitlocker":
@@ -598,6 +594,11 @@ def fix(check_id: str) -> bool:
         from . import defender_ctl
 
         return defender_ctl.allow_self()[0]
+    if check_id == "asr_reputation":
+        from . import defender_ctl
+
+        ok, errors = defender_ctl.set_rule(defender.REPUTATION_RULE, 6)
+        return ok and not errors
     if check_id == "uac":
         subprocess.Popen(["UserAccountControlSettings.exe"])
         return True

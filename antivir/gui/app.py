@@ -1622,11 +1622,13 @@ class App:
         self.run_bg(lambda: selfupdate.latest_release(repo, token, pre), done, error)
 
     def _report_update_result(self) -> None:
-        result = selfupdate.take_install_result()
-        if not result:
+        result = selfupdate.check_pending_update()
+        if result is None:
+            if (data_dir() / selfupdate.PENDING_FILE).exists():  # instalace možná ještě běží
+                self.root.after(5 * 60 * 1000, self._report_update_result)
             return
-        ok, text = selfupdate.describe_install_result(result)
-        log.info("Výsledek aktualizace: %s (%s)", text, result)
+        ok, text = result
+        log.info("Výsledek aktualizace: %s", text)
         if ok:
             self.add_history("info", "Aktualizace", text)
             self.notify(APP_NAME, text)
@@ -1634,7 +1636,7 @@ class App:
         self.add_history("warn", "Aktualizace", text)
         url = f"https://github.com/{self.settings.get('update_repo')}/releases/latest"
         self._alert("Aktualizace se nezdařila", text[:200], "Aktualizace se nezdařila",
-                    text + f"\n\nPodrobnosti jsou v souboru {data_dir() / 'update-install.log'}.",
+                    text + f"\n\nPodrobnosti jsou v souboru {data_dir() / selfupdate.INSTALL_LOG}.",
                     [("Otevřít stránku s novou verzí", lambda: winutil.open_uri(url)), ("Zavřít", None)])
 
     def install_app_update(self, confirm: bool = True) -> None:

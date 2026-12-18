@@ -49,10 +49,8 @@ def test_cfa_allowed_and_blocks(tmp_path, monkeypatch):
 def test_allow_self_steps(tmp_path, monkeypatch):
     monkeypatch.setenv("ANTIVIR_HOME", str(tmp_path / "data"))
     exe = str(tmp_path / "prog" / "Antivir.exe")
-    cfa, asr = defender.allow_self_steps(exe)
+    (cfa,) = defender.allow_self_steps(exe)  # 2.0.4: žádné výjimky z pravidel ASR
     assert cfa.startswith("Add-MpPreference -ControlledFolderAccessAllowedApplications ") and exe in cfa
-    assert asr.startswith("Add-MpPreference -AttackSurfaceReductionOnlyExclusions ")
-    assert str(tmp_path / "prog") in asr and str(tmp_path / "data" / "updates") in asr
 
 
 def test_canaries_untouched_when_cfa_blocks(tmp_path, monkeypatch):
@@ -84,8 +82,8 @@ def test_security_check_defender_self(tmp_path, monkeypatch):
     checks = {c.id: c for c in security_check.evaluate(dict(base, cfa=1, asr_rep=1))}
     c = checks["defender_self"]
     assert c.status == security_check.WARN and c.fix_label == "Povolit Antivir"
-    assert c.detail.startswith("Řízený přístup") and "Neznámé a nové" not in c.detail
-    assert "instalátor nové verze" in c.detail
+    assert checks["asr_reputation"].fix_label == "Přepnout na Varovat"
+    assert "asr_reputation" not in {c.id for c in security_check.evaluate(dict(base, cfa=1, asr_rep=6))}
     assert "defender_self" not in {c.id for c in security_check.evaluate(dict(base, cfa=0, asr_rep=0))}
     defender.mark_cfa_allowed(exe)
     assert "defender_self" not in {c.id for c in security_check.evaluate(dict(base, cfa=1, asr_rep=1))}

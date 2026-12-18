@@ -34,7 +34,8 @@ ASR_RULES: dict[str, tuple[str, str, str]] = {
     "b2b3f03d-6a65-4f7b-a9c7-1c7ef74a9ba4": ("Blokovat nepodepsané programy z USB disků", "recommended", ""),
     "c1db55ab-c21a-4637-bb3f-a12568109d35": ("Rozšířená ochrana proti ransomwaru", "recommended", ""),
     "01443614-cd74-433a-b99e-2ecdc07bfc25": ("Blokovat neznámé a nové programy (podle reputace)", "max",
-                                             "může blokovat i nově vydané legitimní programy"),
+                                             "Antivir ho nastavuje na „Varovat“ – nové programy jde "
+                                             "po upozornění spustit"),
     "d1e49aac-8f56-4280-b9ba-993a6d77406c": ("Blokovat spouštění procesů přes PsExec a WMI", "max",
                                              "může vadit nástrojům pro správu"),
     "26190899-1602-49e8-8b27-eb1d0a1ce869": ("Outlook nesmí spouštět jiné programy", "max", ""),
@@ -124,6 +125,12 @@ def detect_level(raw: dict, asr: dict[str, int]) -> str:
     return "custom"
 
 
+def rule_action(guid: str) -> str:
+    """Pravidlo reputace jen varuje: blokovalo by i každou novou verzi Antiviru a jiných nepodepsaných
+    programů (pár hodin po vydání jsou „neznámé“). Po upozornění jde program spustit."""
+    return "Warn" if guid == defender.REPUTATION_RULE else "Enabled"
+
+
 def profile_rules(profile: str) -> list[str]:
     levels = ("recommended",) if profile == "recommended" else ("recommended", "max")
     return [g for g, (_, lvl, _) in ASR_RULES.items() if lvl in levels]
@@ -184,22 +191,21 @@ def apply_profile(profile: str, status: DefenderStatus | None = None) -> tuple[b
     ]
     rules = profile_rules(profile)
     steps.append("Add-MpPreference -AttackSurfaceReductionRules_Ids " + ",".join(rules)
-                 + " -AttackSurfaceReductionRules_Actions " + ",".join(["Enabled"] * len(rules)))
+                 + " -AttackSurfaceReductionRules_Actions " + ",".join(rule_action(g) for g in rules))
     if p["cfa"]:
         steps.append("Set-MpPreference -EnableControlledFolderAccess Enabled")
     exe = defender.app_exe()
     if exe:  # zpřísněný Defender nesmí blokovat Antivir samotný ani jeho aktualizace
         steps += defender.allow_self_steps(exe)
     ok, errors = _run_admin_steps(steps)
-    if ok and exe and not any("ControlledFolderAccessAllowed" in e or "AttackSurfaceReductionOnly" in e
-                              for e in errors):
+    if ok and exe and not any("ControlledFolderAccessAllowed" in e for e in errors):
         defender.mark_cfa_allowed(exe)
     log.info("Zpřísnění Defenderu (%s): %s %s", profile, "OK" if ok else "zrušeno", "; ".join(errors))
     return ok, errors
 
 
 def allow_self() -> tuple[bool, list[str]]:
-    """Povolí Antivir ve zpřísněném Defenderu (řízený přístup ke složkám, pravidlo reputace)."""
+    """Povolí Antiviru měnit složky chráněné řízeným přístupem (návnady, karanténa)."""
     exe = defender.app_exe()
     if not exe:
         return False, ["funguje jen v nainstalovaném programu"]
