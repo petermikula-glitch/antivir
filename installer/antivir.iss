@@ -27,7 +27,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplications=yes
 RestartApplications=no
-AppMutex=Local\AntivirSingleInstance
+; Běžící Antivir hlídá [Code] níže (AppMutex by tichou aktualizaci rovnou přerušil).
 
 [Languages]
 Name: "czech"; MessagesFile: "compiler:Languages\Czech.isl"
@@ -81,3 +81,34 @@ Filename: "{sys}\reg.exe"; Parameters: "delete ""HKCU\Software\Classes\Drive\she
 ; Databáze signatur, karanténa, nastavení a protokol.
 Type: filesandordirs; Name: "{localappdata}\{#MyAppName}"
 Type: dirifempty; Name: "{app}"
+
+[Code]
+const
+  AppMutexName = 'Local\AntivirSingleInstance';
+
+function InitializeSetup(): Boolean;
+var
+  I: Integer;
+begin
+  Result := True;
+  if WizardSilent then begin
+    { Tichá aktualizace spuštěná z Antiviru: Antivir se právě ukončuje – počkat nejdéle minutu. }
+    I := 0;
+    while CheckForMutexes(AppMutexName) and (I < 120) do begin
+      Sleep(500);
+      I := I + 1;
+    end;
+    if CheckForMutexes(AppMutexName) then begin
+      Log('Antivir stale bezi - instalace prerusena.');
+      Result := False;
+    end;
+  end else begin
+    while CheckForMutexes(AppMutexName) do begin
+      if MsgBox('Antivir je spuštěný. Ukončete ho (pravým tlačítkem na ikonu štítu vedle hodin → Ukončit) ' +
+                'a klikněte na Opakovat.', mbError, MB_RETRYCANCEL) = IDCANCEL then begin
+        Result := False;
+        Exit;
+      end;
+    end;
+  end;
+end;

@@ -101,6 +101,13 @@ jobs:
             Set-Content -Path "$($_.FullName).sha256" -Value "$hash *$($_.Name)" -Encoding ascii -NoNewline
           }
 
+      - name: Zkouška tiché aktualizace
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem dist\Antivir-Setup-*.exe | Select-Object -First 1
+          python tools\ci_install_test.py $setup.FullName
+          if ($LASTEXITCODE -ne 0) { throw "Tichá aktualizace selhala" }
+
       - name: Uložení výsledků
         uses: actions/upload-artifact@v7
         with:

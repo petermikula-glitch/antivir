@@ -8,10 +8,9 @@ import os
 import re
 import subprocess
 import sys
-import uuid
 
 from . import APP_NAME
-from .config import IS_WINDOWS, data_dir
+from .config import IS_WINDOWS
 
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -119,22 +118,37 @@ def set_context_menu(enabled: bool) -> None:
 
 
 # ---------------------------------------------------------------- PowerShell
+# Skripty se předávají přímo parametrem -Command, ne jako dočasný soubor .ps1 spuštěný s
+# „-ExecutionPolicy Bypass“: obcházení zásad a skryté skripty v dočasné složce jsou typické pro malware
+# a Defender (detekce chování, např. Behavior:Win32/Execution.A!ml) za ně Antivir.exe odstranil.
+# Na parametr -Command se zásady spouštění skriptů nevztahují.
+MAX_COMMAND = 30000  # příkazový řádek Windows má nejvýš 32 767 znaků
+_STDIN_RUNNER = ("$s = [IO.StreamReader]::new([Console]::OpenStandardInput(), [Text.Encoding]::UTF8).ReadToEnd(); "
+                 "& ([scriptblock]::Create($s))")
+
+
+def powershell_command(script: str) -> list[str]:
+    """Argumenty pro powershell.exe, které skript předají parametrem -Command (bez dočasného souboru)."""
+    return ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script]
+
+
 def run_powershell(script: str, timeout: int = 60) -> tuple[int, str]:
     """Spustí PowerShell skript skrytě; vrací (návratový kód, výstup v UTF-8)."""
     if not IS_WINDOWS:
         return 1, ""
     full = "[Console]::OutputEncoding = [Text.Encoding]::UTF8\n$ProgressPreference = 'SilentlyContinue'\n" + script
-    tmp = data_dir() / "tmp"
-    tmp.mkdir(parents=True, exist_ok=True)
-    path = tmp / f"ps_{uuid.uuid4().hex}.ps1"
-    path.write_text(full, encoding="utf-8-sig")
     # PSModulePath zděděný z PowerShellu 7 (Antivir spuštěný z terminálu pwsh) by Windows PowerShellu
     # podstrčil nekompatibilní moduly – např. Get-AuthenticodeSignature by se pak vůbec nenačetl.
     env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
+    if len(subprocess.list2cmdline(powershell_command(full))) <= MAX_COMMAND:
+        args, stdin_data = powershell_command(full), None
+    else:  # dlouhý skript (např. podpisy stovek souborů) přes standardní vstup
+        args, stdin_data = powershell_command(_STDIN_RUNNER), full.encode("utf-8")
     try:
         proc = subprocess.run(
-            ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(path)],
-            stdin=subprocess.DEVNULL,
+            args,
+            input=stdin_data,
+            stdin=subprocess.DEVNULL if stdin_data is None else None,
             capture_output=True,
             timeout=timeout,
             creationflags=NO_WINDOW,
@@ -142,11 +156,6 @@ def run_powershell(script: str, timeout: int = 60) -> tuple[int, str]:
         )
     except (OSError, subprocess.TimeoutExpired):
         return 1, ""
-    finally:
-        try:
-            path.unlink()
-        except OSError:
-            pass
     return proc.returncode, proc.stdout.decode("utf-8", errors="replace")
 
 
@@ -167,27 +176,58 @@ def ps_quote(text: str) -> str:
     return "'" + str(text).replace("'", "''") + "'"
 
 
+def elevated_parameters(script: str) -> str:
+    """Parametry pro powershell.exe spuštěný s právy správce. Skript je přímo v parametrech: soubor
+    v uživatelské složce by mohl do spuštění podvrhnout jiný program (a získat tak práva správce)."""
+    full = "$ErrorActionPreference = 'Stop'\n" + script + "\nexit 0\n"
+    return subprocess.list2cmdline(powershell_command(full)[1:])
+
+
 def run_elevated_powershell(script: str, timeout: int = 300) -> bool:
     """Spustí skript s právy správce (zobrazí dotaz UAC). True = úspěch."""
     if not IS_WINDOWS:
         return False
-    tmp = data_dir() / "tmp"
-    tmp.mkdir(parents=True, exist_ok=True)
-    path = tmp / f"elev_{uuid.uuid4().hex}.ps1"
-    path.write_text("$ErrorActionPreference = 'Stop'\n" + script + "\nexit 0\n", encoding="utf-8-sig")
-    outer = (
-        "try { $p = Start-Process -FilePath powershell.exe -Verb RunAs -WindowStyle Hidden -Wait -PassThru "
-        f"-ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File',{ps_quote(chr(34) + str(path) + chr(34))}); "
-        "exit $p.ExitCode } catch { exit 1223 }"
-    )
+    params = elevated_parameters(script)
+    if len(params) > MAX_COMMAND:
+        raise ValueError("skript pro správce je příliš dlouhý")
+    import ctypes
+    from ctypes import wintypes
+
+    class SHELLEXECUTEINFOW(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("fMask", ctypes.c_ulong), ("hwnd", wintypes.HWND),
+                    ("lpVerb", wintypes.LPCWSTR), ("lpFile", wintypes.LPCWSTR),
+                    ("lpParameters", wintypes.LPCWSTR), ("lpDirectory", wintypes.LPCWSTR),
+                    ("nShow", ctypes.c_int), ("hInstApp", wintypes.HINSTANCE), ("lpIDList", ctypes.c_void_p),
+                    ("lpClass", wintypes.LPCWSTR), ("hkeyClass", wintypes.HKEY), ("dwHotKey", wintypes.DWORD),
+                    ("hIconOrMonitor", wintypes.HANDLE), ("hProcess", wintypes.HANDLE)]
+
+    SEE_MASK_NOCLOSEPROCESS, SEE_MASK_NOASYNC, SW_HIDE = 0x40, 0x100, 0
+    info = SHELLEXECUTEINFOW()
+    info.cbSize = ctypes.sizeof(info)
+    info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC
+    info.lpVerb = "runas"
+    info.lpFile = "powershell.exe"
+    info.lpParameters = params
+    info.nShow = SW_HIDE
+    shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    shell32.ShellExecuteExW.argtypes = [ctypes.POINTER(SHELLEXECUTEINFOW)]
+    kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    # ShellExecuteEx může využít rozšíření Průzkumníka (COM) – vlákno musí mít COM inicializovaný.
+    ctypes.windll.ole32.CoInitializeEx(None, 0x2 | 0x4)  # APARTMENTTHREADED | DISABLE_OLE1DDE
+    if not shell32.ShellExecuteExW(ctypes.byref(info)) or not info.hProcess:
+        return False  # 1223 = uživatel dotaz UAC zrušil
     try:
-        rc, _ = run_powershell(outer, timeout)
+        if kernel32.WaitForSingleObject(info.hProcess, int(timeout * 1000)) != 0:
+            return False
+        code = wintypes.DWORD()
+        if not kernel32.GetExitCodeProcess(info.hProcess, ctypes.byref(code)):
+            return False
+        return code.value == 0
     finally:
-        try:
-            path.unlink()
-        except OSError:
-            pass
-    return rc == 0
+        kernel32.CloseHandle(info.hProcess)
 
 
 # ------------------------------------------------------------------- DPAPI

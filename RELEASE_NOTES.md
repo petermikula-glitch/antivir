@@ -1,3 +1,18 @@
+## Antivir 2.0.4
+
+Microsoft Defender odstraňoval Antivir.exe jako hrozbu (**Behavior:Win32/Execution.A!ml** – „provádí příkazy zadané útočníkem“). Defender ho takto vyhodnotil podle chování programu. Antivir jako nepodepsaný a málo rozšířený program dělal několik věcí, které se běžně vyskytují u malwaru. Ty jsou teď odstraněné:
+
+- **Žádné obcházení zásad PowerShellu.** Pomocné příkazy (stav Defenderu, brány firewall atd.) se dřív ukládaly jako dočasné skripty a spouštěly s `-ExecutionPolicy Bypass`. Teď se předávají přímo, bez dočasných souborů a bez obcházení zásad.
+- **Příkazy s právy správce** se spouštějí přímo přes standardní dotaz Windows (UAC), ne skrytým PowerShellem, který spouští další PowerShell.
+- **Aktualizace bez pomocného skriptu.** Instalaci dřív spouštěl skrytý skript, který ukončil Antivir a potichu spustil stažený program. Teď Antivir spustí instalátor přímo, jako běžné programy. Instalátor sám počká, až se Antivir ukončí. Po aktualizaci Antivir oznámí, jestli se povedla.
+- **Žádné výjimky z ochrany Defenderu.** Verze 2.0.3 si při zpřísnění Defenderu zapisovala výjimku z pravidel ASR. To už nedělá: program, který sám sebe vyjímá z ochrany, vypadá jako malware. Pravidlo „Blokovat neznámé a nové programy“ teď Antivir nastavuje na **Varovat**, takže nový program jde po upozornění spustit. Kdo ho má na „Blokovat“, uvidí v Kontrole zabezpečení tlačítko **Přepnout na Varovat**.
+- Do řízeného přístupu ke složkám se Antivir přidává jen na vaše výslovné přání (tlačítko **Povolit Antivir**). Bez toho nevytváří návnadové soubory v chráněných složkách.
+
+**Jak nainstalovat, když Defender Antivir odstranil:**
+1. V Zabezpečení Windows → Ochrana před viry a hrozbami → Spravovat nastavení → Vyloučení přidejte složku `%LOCALAPPDATA%\Programs\Antivir`.
+2. Stáhněte `Antivir-Setup-2.0.4.exe` níže a spusťte ho.
+3. Nahlaste planý poplach na https://www.microsoft.com/wdsi/filesubmission. Až ho Microsoft opraví, vyloučení zase odeberte.
+
 ## Antivir 2.0.3
 
 Antivir a zpřísněný Microsoft Defender si už nepřekážejí.

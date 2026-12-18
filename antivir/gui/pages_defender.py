@@ -91,7 +91,7 @@ class DefenderPage(Page):
         ttk.Button(row, text="Povolit program, který pravidla nebo chráněné složky blokují…",
                    command=self._allow).pack(side="left")
         if defender.app_exe():
-            ttk.Button(row, text="Povolit Antivir a jeho aktualizace",
+            ttk.Button(row, text="Povolit Antivir v chráněných složkách",
                        command=self._allow_self).pack(side="left", padx=6)
 
         # ------------------------------------------------------- historie
@@ -234,7 +234,7 @@ class DefenderPage(Page):
 
     def _allow_self(self) -> None:
         self._admin("Povoluji Antivir", dc.allow_self,
-                    "Antivir a jeho aktualizace jsou ve zpřísněném Defenderu povolené.")
+                    "Antivir smí měnit složky chráněné řízeným přístupem (návnady, karanténa).")
 
     def _scan(self, kind: str) -> None:
         self.msg.configure(text=f"{'Rychlý' if kind == 'quick' else 'Úplný'} sken Defenderem běží na pozadí…",

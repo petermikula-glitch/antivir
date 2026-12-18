@@ -173,19 +173,12 @@ def self_allowed(exe: str | None) -> bool:
 
 
 def allow_self_steps(exe: str) -> list[str]:
-    """Příkazy PowerShellu (pro správce), aby zpřísněný Defender neblokoval Antivir ani jeho aktualizace.
-
-    - řízený přístup ke složkám: Antivir smí v Dokumentech apod. vytvářet návnady a přesouvat hrozby
-      do karantény,
-    - pravidlo ASR „neznámé a nové programy“: nová verze Antiviru i její instalátor jsou pár hodin po
-      vydání „neznámé“. Výjimka platí jen pro pravidla ASR (antivirová kontrola Defenderu běží dál) a jen
-      pro složku programu a složku se staženými aktualizacemi (tam se rozbaluje i instalátor)."""
-    from .config import data_dir
+    """Příkaz PowerShellu (pro správce), aby řízený přístup ke složkám dovolil Antiviru vytvářet v Dokumentech
+    apod. návnady proti ransomwaru a přesouvat odtud hrozby do karantény. (Výjimky z pravidel ASR si Antivir
+    nezapisuje – program, který sám sebe vyjímá z ochrany Defenderu, vypadá jako malware.)"""
     from .winutil import ps_quote
 
-    folders = [str(Path(exe).parent), str(data_dir() / "updates")]
-    return [f"Add-MpPreference -ControlledFolderAccessAllowedApplications {ps_quote(exe)}",
-            "Add-MpPreference -AttackSurfaceReductionOnlyExclusions " + ",".join(ps_quote(f) for f in folders)]
+    return [f"Add-MpPreference -ControlledFolderAccessAllowedApplications {ps_quote(exe)}"]
 
 
 def app_exe() -> str | None:
