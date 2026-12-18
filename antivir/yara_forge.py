@@ -7,6 +7,7 @@ s minimem falešných poplachů.
 
 from __future__ import annotations
 
+import gzip
 import io
 import logging
 import os
@@ -24,7 +25,10 @@ from .config import data_dir
 log = logging.getLogger(__name__)
 
 URL = "https://github.com/YARAHQ/yara-forge/releases/latest/download/yara-forge-rules-core.zip"
-RULE_FILE = "yara-forge-core.yar"
+# Pravidla se ukládají komprimovaná: v čitelné podobě obsahují úryvky skutečného škodlivého kódu
+# a Microsoft Defender celý soubor označil za trojského koně (Trojan:Script/Wacatac.B!ml).
+RULE_FILE = "yara-forge-core.yar.gz"
+OLD_RULE_FILE = "yara-forge-core.yar"
 UPDATE_DAYS = 7
 MAX_SIZE = 100 * 1024 * 1024
 
@@ -32,16 +36,55 @@ MAX_SIZE = 100 * 1024 * 1024
 def forge_dir() -> Path:
     path = data_dir() / "rules_forge"
     path.mkdir(parents=True, exist_ok=True)
+    _migrate(path)
     return path
+
+
+def _migrate(folder: Path) -> None:
+    """Pravidla uložená staršími verzemi jako čitelný text převést na komprimovaná."""
+    old = folder / OLD_RULE_FILE
+    if not old.exists():
+        return
+    try:
+        if not (folder / RULE_FILE).exists():
+            _write_gz(folder / RULE_FILE, old.read_bytes())
+        old.unlink()
+    except OSError as exc:  # např. soubor právě zamkl Defender
+        log.debug("Starý soubor pravidel YARA Forge nelze převést: %s", exc)
+
+
+def _write_gz(target: Path, data: bytes) -> None:
+    fd, tmp = tempfile.mkstemp(suffix=".tmp", dir=target.parent)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(gzip.compress(data, compresslevel=6, mtime=0))
+        os.replace(tmp, target)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def read_rules(path: Path) -> bytes:
+    if path.name.lower().endswith(".gz"):
+        with gzip.open(path, "rb") as fh:
+            return fh.read(MAX_SIZE + 1)
+    return path.read_bytes()
 
 
 def info(path: Path | None = None) -> dict:
     """{'date': 'RRRR-MM-DD', 'rules': počet} z hlavičky staženého souboru."""
     path = path or forge_dir() / RULE_FILE
     try:
-        with open(path, encoding="utf-8", errors="ignore") as fh:
-            head = fh.read(3000)
-    except OSError:
+        if path.name.lower().endswith(".gz"):
+            with gzip.open(path, "rb") as fh:
+                head = fh.read(3000).decode("utf-8", "ignore")
+        else:
+            with open(path, encoding="utf-8", errors="ignore") as fh:
+                head = fh.read(3000)
+    except (OSError, EOFError):
         return {}
     out = {}
     m = re.search(r"Creation Date:\s*(\d{4}-\d{2}-\d{2})", head)
@@ -86,28 +129,22 @@ def update(progress: Callable[[str], None] | None = None, opener=net.urlopen,
     data = net.retry(lambda: _fetch(opener))
     rules = extract_rules(data)
     folder = forge_dir()
-    fd, tmp = tempfile.mkstemp(suffix=".yar", dir=folder)
-    with os.fdopen(fd, "wb") as fh:
-        fh.write(rules)
-    try:
-        if validate is None:
-            import yara  # type: ignore
+    if validate is None:
+        import yara  # type: ignore
 
-            def validate(p):
-                yara.compile(filepath=p)
-        if progress:
-            progress("Ověřuji pravidla YARA Forge…")
-        validate(tmp)
-        os.replace(tmp, folder / RULE_FILE)
-    except Exception:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+        def validate(text):
+            yara.compile(source=text)
+    if progress:
+        progress("Ověřuji pravidla YARA Forge…")
+    validate(rules.decode("utf-8", "replace"))  # ověření v paměti – na disk jde jen komprimovaná podoba
+    _write_gz(folder / RULE_FILE, rules)
     result = info()
     log.info("YARA Forge aktualizován: %s pravidel z %s", result.get("rules"), result.get("date"))
     return result
+
+
+def installed() -> bool:
+    return (forge_dir() / RULE_FILE).exists()
 
 
 def due(last: float | None, now: float | None = None) -> bool:

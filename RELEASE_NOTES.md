@@ -1,3 +1,9 @@
+## Antivir 2.0.7
+
+- **Microsoft Defender už nehlásí pravidla YARA Forge jako trojana.** Antivir ukládal stažená pravidla YARA Forge jako čitelný text (`%LOCALAPPDATA%\Antivir\rules_forge\yara-forge-core.yar`). Pravidla obsahují úryvky skutečného škodlivého kódu, podle kterých malware poznávají, a Defender proto soubor označil jako „Trojan:Script/Wacatac.B!ml“ a dal ho do karantény. Byl to planý poplach. Pravidla i jejich zkompilovaná mezipaměť se teď ukládají jen komprimované, ověřují se v paměti a starý textový soubor se při spuštění převede.
+
+Pokud Defender soubor `yara-forge-core.yar` dal do karantény, nic neobnovujte – Antivir si po aktualizaci pravidla sám stáhne znovu při nejbližší aktualizaci databáze.
+
 ## Antivir 2.0.6
 
 Oprava aktualizace Antiviru z programu.

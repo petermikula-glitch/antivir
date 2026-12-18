@@ -1550,7 +1550,7 @@ class App:
             if ext_updated:
                 self.post(self._check_bad_extensions)
             s = self.settings
-            if s.get("yara_forge_enabled") and (full or not silent or yara_forge.due(s.get("last_forge_update"))):
+            if s.get("yara_forge_enabled") and (full or not silent or (yara_forge.due(s.get("last_forge_update")) or not yara_forge.installed())):
                 try:
                     info = yara_forge.update(progress)
                     s.set("last_forge_update", time.time())

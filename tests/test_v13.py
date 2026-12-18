@@ -124,7 +124,7 @@ def test_forge_update(home):
     validated = []
     info = yara_forge.update(opener=Op(), validate=validated.append)
     assert info == {"date": "2026-12-13", "rules": 1} and validated
-    assert (yara_forge.forge_dir() / yara_forge.RULE_FILE).read_bytes() == RULE
+    assert yara_forge.read_rules(yara_forge.forge_dir() / yara_forge.RULE_FILE) == RULE
 
     def broken(path):
         raise ValueError("syntax error")
@@ -135,7 +135,7 @@ def test_forge_update(home):
 
     with pytest.raises(ValueError):
         yara_forge.update(opener=Op2(), validate=broken)
-    assert (yara_forge.forge_dir() / yara_forge.RULE_FILE).read_bytes() == RULE  # původní zůstala
+    assert yara_forge.read_rules(yara_forge.forge_dir() / yara_forge.RULE_FILE) == RULE  # původní zůstala
     assert not list(yara_forge.forge_dir().glob("tmp*"))
     assert yara_forge.due(None) and not yara_forge.due(time.time() - 3600)
 
