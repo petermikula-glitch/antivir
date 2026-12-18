@@ -1,3 +1,14 @@
+## Antivir 2.0.2
+
+Oprava automatické aktualizace programu a aktualizace aplikací.
+
+- Instalace aktualizace z programu se někdy vůbec nespustila: Antivir se zavřel, ale zůstala původní verze. Instalaci teď provádí samostatný pomocný skript, který Windows po ukončení Antiviru nezastaví. Počká, až Antivir opravdu skončí (jinak ho ukončí), a teprve pak spustí instalátor.
+- Když instalace přesto selže (např. instalátor zablokuje Windows nebo jiný antivir), spustí se znovu původní verze, aby počítač nezůstal bez ochrany. Antivir po startu oznámí, proč se aktualizace nezdařila, a nabídne stránku s instalátorem. Podrobnosti jsou v souboru `update-install.log`.
+- Po úspěšné aktualizaci Antivir oznámí, na jakou verzi se aktualizoval.
+- **Aktualizace aplikací** (Nástroje → Aktualizace aplikací): tlačítko pro aktualizaci nalezených programů otevřelo okno s chybou „…winget.EXE is not recognized as an internal or external command“ a nic se neaktualizovalo. Příkaz pro winget se teď předává správně.
+
+**Důležité:** opravený postup aktualizace funguje až od této verze. Pokud vám aktualizace z programu nefungovala, nainstalujte tuto verzi jednou ručně – stáhněte `Antivir-Setup-2.0.2.exe` níže a spusťte ho. Nainstaluje se přes stávající verzi; nastavení i karanténa zůstanou zachované.
+
 ## Antivir 2.0.1
 
 Opravná verze.

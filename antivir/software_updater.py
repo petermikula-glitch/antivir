@@ -78,26 +78,33 @@ def list_updates(timeout: int = 180) -> list[AppUpdate]:
     return parse_winget_upgrade(proc.stdout.decode("utf-8", errors="replace"))
 
 
+def upgrade_command(exe: str, ids: list | None = None) -> str:
+    """Celý příkazový řádek pro cmd.exe. Skládá se ručně: subprocess by vnitřní uvozovky zapsal
+    jako \\" (pravidla programů v C), kterým cmd.exe nerozumí – hlásil pak, že příkaz „\\"…winget.EXE\\"“
+    nezná. S přepínačem /s cmd.exe odstraní jen první a poslední uvozovku a zbytek provede doslova."""
+    common = "--accept-package-agreements --accept-source-agreements --silent"
+    if ids:
+        parts = []
+        for item in ids:
+            pkg, src = (item.id, item.source) if isinstance(item, AppUpdate) else (item, "")
+            if not re.fullmatch(r"[\w.+-]+", pkg or ""):  # ID z výstupu wingetu; nic, co by cmd.exe vykládal
+                continue
+            parts.append(f'"{exe}" upgrade --id "{pkg}" --exact ' + (f"--source {src} " if src in SOURCES else "")
+                         + common)
+        cmds = " & ".join(parts) or "echo Žádná aplikace k aktualizaci."
+    else:
+        cmds = f'"{exe}" upgrade --all --include-unknown {common}'
+    return f'cmd.exe /s /c "title Antivir - aktualizace aplikací & {cmds} & echo. & pause"'
+
+
 def upgrade(ids: list | None = None) -> subprocess.Popen | None:
     """Spustí aktualizaci ve viditelném okně (uživatel vidí průběh a případné dotazy UAC)."""
     exe = winget_path()
     if not exe:
         return None
-    common = ["--accept-package-agreements", "--accept-source-agreements", "--silent"]
-    if ids:
-        parts = []
-        for item in ids:
-            pkg, src = (item.id, item.source) if isinstance(item, AppUpdate) else (item, "")
-            parts.append(f'"{exe}" upgrade --id "{pkg}" --exact ' + (f"--source {src} " if src in SOURCES else "")
-                         + " ".join(common))
-        cmds = " & ".join(parts)
-    else:
-        cmds = f'"{exe}" upgrade --all --include-unknown ' + " ".join(common)
     flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
-    return subprocess.Popen(
-        ["cmd.exe", "/c", f"title Antivir - aktualizace aplikací & {cmds} & echo. & pause"],
-        creationflags=flags,
-    )
+    # Řetězec, ne seznam: ve Windows ho Popen předá beze změny (viz upgrade_command).
+    return subprocess.Popen(upgrade_command(exe, ids), creationflags=flags)
 
 
 def auto_candidates(updates: list[AppUpdate], exclude: list[str]) -> list[AppUpdate]:

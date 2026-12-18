@@ -310,3 +310,100 @@ def test_yara_reload_while_matching(tmp_path):
         for t in threads:
             t.join()
     assert y.rules is not None and cache.exists()
+
+
+# ------------------------------------------------------- instalace aktualizace (2.0.2)
+def test_install_script_and_result(tmp_path, monkeypatch):
+    from antivir import selfupdate
+
+    monkeypatch.setenv("ANTIVIR_HOME", str(tmp_path / "home"))
+    setup = Path("C:/Users/Petr O'Žák/Setup.exe")
+    script = selfupdate.install_script(setup, 4321, "C:/Program/Antivir.exe", "9.9.9")
+    assert "$pidToWait = 4321" in script
+    assert "'" + str(setup).replace("'", "''") + "'" in script     # apostrof v cestě je zdvojený
+    assert "O''Žák" in script
+    assert "/CLOSEAPPLICATIONS" in script and "WaitForExit" in script and "-Wait " not in script
+    assert "TryOpenExisting('Local\\AntivirSingleInstance'" in script
+    assert "__" not in script.replace("__init__", "")             # žádný nenahrazený zástupný text
+
+    (tmp_path / "home").mkdir(exist_ok=True)
+    assert selfupdate.take_install_result() is None
+    (tmp_path / "home" / selfupdate.RESULT_FILE).write_text('{"version": "9.9.9", "exit_code": 2, "error": ""}')
+    result = selfupdate.take_install_result()
+    assert result["exit_code"] == 2 and selfupdate.take_install_result() is None  # jen jednou
+    ok, text = selfupdate.describe_install_result(result)
+    assert not ok and "9.9.9" in text and "Antivir ještě běžel" in text
+    ok, text = selfupdate.describe_install_result({"version": selfupdate.__version__, "exit_code": 0})
+    assert ok and selfupdate.__version__ in text
+    ok, text = selfupdate.describe_install_result({"version": "9.9.9", "exit_code": 0})
+    assert not ok and "verze se nezměnila" in text
+    ok, text = selfupdate.describe_install_result({"version": "9.9.9", "exit_code": -1, "error": "blokováno"})
+    assert not ok and "blokováno" in text
+
+
+@win
+def test_install_script_runs(tmp_path, monkeypatch):
+    """Pomocný skript ve skutečném PowerShellu: počká na proces, spustí „instalátor“, zapíše výsledek
+    a po neúspěchu spustí původní program."""
+    import json
+    import subprocess
+
+    from antivir import selfupdate
+
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("ANTIVIR_HOME", str(home))
+    fake_setup = tmp_path / "Setup.bat"
+    fake_setup.write_text(f'@echo %* > "{tmp_path / "args.txt"}"\r\n@exit /b 7\r\n')
+    fake_app = tmp_path / "App.bat"
+    fake_app.write_text(f'@echo started %* > "{tmp_path / "app.txt"}"\r\n@exit /b 0\r\n')
+    waited = subprocess.Popen(["cmd.exe", "/c", "exit 0"])
+    waited.wait()
+    ps1 = tmp_path / "install.ps1"
+    ps1.write_text(selfupdate.install_script(fake_setup, waited.pid, str(fake_app), "9.9.9"), encoding="utf-8-sig")
+    subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
+                    str(ps1)], timeout=120, check=True)
+    result = json.loads((home / selfupdate.RESULT_FILE).read_text(encoding="utf-8-sig"))
+    assert result["exit_code"] == 7 and result["version"] == "9.9.9"
+    assert "/VERYSILENT" in (tmp_path / "args.txt").read_text()
+    for _ in range(50):  # původní program se spouští bez čekání
+        if (tmp_path / "app.txt").exists():
+            break
+        time.sleep(0.2)
+    assert "--minimized" in (tmp_path / "app.txt").read_text()
+
+
+def test_upgrade_command_quoting(monkeypatch):
+    """Příkaz pro cmd.exe nesmí obsahovat \\" (cmd.exe ho bere doslova: „'\\"…winget.EXE\\"' is not recognized“)."""
+    from antivir import software_updater as su
+    exe = r"C:\Users\x y\AppData\Local\Microsoft\WindowsApps\winget.EXE"
+    line = su.upgrade_command(exe, [su.AppUpdate("Chrome", "Google.Chrome", "1", "2", "winget"),
+                                    "Mozilla.Firefox", "zlé&id", "Dlouhé.ID…"])
+    assert '\\"' not in line
+    assert line.startswith('cmd.exe /s /c "title ') and line.endswith('& pause"')
+    assert f'"{exe}" upgrade --id "Google.Chrome" --exact --source winget' in line
+    assert '--id "Mozilla.Firefox"' in line
+    assert "zlé" not in line and "Dlouhé" not in line
+    assert "--all" in su.upgrade_command(exe)
+    calls = []
+    monkeypatch.setattr(su, "winget_path", lambda: exe)
+    monkeypatch.setattr(su.subprocess, "Popen", lambda cmd, **kw: calls.append(cmd))
+    su.upgrade(["Mozilla.Firefox"])
+    assert isinstance(calls[0], str) and calls[0] == su.upgrade_command(exe, ["Mozilla.Firefox"])
+
+
+@win
+def test_upgrade_command_runs_in_cmd(tmp_path):
+    """Skutečný cmd.exe: falešný winget ve složce s mezerou se musí spustit s očekávanými argumenty."""
+    import subprocess
+    from antivir import software_updater as su
+    d = tmp_path / "Windows Apps"
+    d.mkdir()
+    out = tmp_path / "args.txt"
+    fake = d / "winget.bat"
+    fake.write_text(f'@echo %* >> "{out}"\r\n', encoding="ascii")
+    subprocess.run(su.upgrade_command(str(fake), ["Google.Chrome", "Mozilla.Firefox"]),
+                   input=b"\r\n\r\n", timeout=60, capture_output=True)
+    text = out.read_text()
+    assert 'upgrade --id "Google.Chrome" --exact' in text
+    assert 'upgrade --id "Mozilla.Firefox" --exact' in text

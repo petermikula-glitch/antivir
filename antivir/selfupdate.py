@@ -197,23 +197,115 @@ def is_installed_copy() -> bool:
     return any(folder.glob("unins*.exe"))
 
 
-def launch_installer(path: Path) -> None:
-    """Počká na ukončení programu a spustí tichou instalaci; instalátor pak Antivir znovu spustí."""
+RESULT_FILE = "update-result.json"
+MUTEX = "Local\\AntivirSingleInstance"
+CREATE_BREAKAWAY_FROM_JOB = 0x01000000
+
+# Pomocný skript instalace. Běží odděleně od Antiviru: počká, až Antivir skončí (když ne, ukončí ho –
+# instalátor by se jinak kvůli běžícímu programu tiše přerušil), spustí tichou instalaci, zapíše výsledek
+# do update-result.json (Antivir ho po startu ohlásí) a když instalace selže, spustí původní verzi,
+# aby počítač nezůstal bez ochrany.
+INSTALL_SCRIPT = r"""
+$ErrorActionPreference = 'Continue'
+$pidToWait = __PID__
+$installer = __INSTALLER__
+$installLog = __LOG__
+$resultFile = __RESULT__
+$appExe = __APPEXE__
+$version = __VERSION__
+function Save-Result($code, $message) {
+    $data = @{ version = $version; exit_code = $code; error = $message; time = [DateTimeOffset]::Now.ToUnixTimeSeconds() }
+    [IO.File]::WriteAllText($resultFile, ($data | ConvertTo-Json -Compress), [Text.UTF8Encoding]::new($false))
+}
+try {
+    Wait-Process -Id $pidToWait -Timeout 60 -ErrorAction SilentlyContinue
+    if (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue) { Stop-Process -Id $pidToWait -Force -ErrorAction SilentlyContinue }
+    # Dokud drží zámek jediné instance (AppMutex instalátoru) jiný proces Antiviru, instalace by se přerušila.
+    for ($i = 0; $i -lt 30; $i++) {
+        $m = $null
+        if (-not [Threading.Mutex]::TryOpenExisting('__MUTEX__', [ref]$m)) { break }
+        $m.Dispose(); Start-Sleep -Seconds 1
+    }
+    $p = Start-Process -FilePath $installer -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS', ('/LOG="' + $installLog + '"')) -PassThru
+    $null = $p.Handle  # bez otevřeného handle by ExitCode zůstal prázdný
+    # WaitForExit, ne Start-Process -Wait: to by čekalo i na Antivir, který instalátor na konci spustí.
+    $p.WaitForExit()
+    Save-Result $p.ExitCode ''
+    if ($p.ExitCode -ne 0) { Start-Process -FilePath $appExe -ArgumentList '--minimized' }
+} catch {
+    Save-Result -1 ($_.Exception.Message)
+    Start-Process -FilePath $appExe -ArgumentList '--minimized'
+}
+"""
+
+INNO_EXIT_CODES = {
+    1: "instalátor se nepodařilo spustit", 2: "instalace byla zrušena (Antivir ještě běžel)",
+    3: "chyba při přípravě instalace", 4: "chyba během instalace", 5: "instalace byla přerušena",
+    6: "instalátor byl ukončen jiným programem", 7: "instalaci nelze dokončit (soubory jsou používány)",
+    8: "je potřeba restartovat počítač", -1: "instalátor nešlo spustit (zablokoval ho Windows nebo antivir)",
+}
+
+
+def install_script(installer: Path, pid: int, app_exe: str, version: str) -> str:
+    from .winutil import ps_quote
+
+    folder = data_dir()
+    return (INSTALL_SCRIPT.replace("__PID__", str(int(pid)))
+            .replace("__INSTALLER__", ps_quote(str(installer)))
+            .replace("__LOG__", ps_quote(str(folder / "update-install.log")))
+            .replace("__RESULT__", ps_quote(str(folder / RESULT_FILE)))
+            .replace("__APPEXE__", ps_quote(app_exe))
+            .replace("__VERSION__", ps_quote(version))
+            .replace("__MUTEX__", MUTEX))
+
+
+def launch_installer(path: Path, version: str = "") -> None:
+    """Spustí oddělený pomocný skript, který počká na ukončení Antiviru a nainstaluje aktualizaci."""
     if not IS_WINDOWS:
         raise UpdateError("Instalace aktualizace je možná jen ve Windows.")
-    logfile = data_dir() / "update-install.log"
-    script = (
-        f"Wait-Process -Id {os.getpid()} -Timeout 90 -ErrorAction SilentlyContinue; "
-        f"Start-Process -FilePath {winutil.ps_quote(str(path))} -ArgumentList "
-        f"@('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',{winutil.ps_quote('/LOG=' + chr(34) + str(logfile) + chr(34))})"
-    )
-    subprocess.Popen(
-        ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-Command", script],
-        creationflags=winutil.NO_WINDOW | getattr(subprocess, "DETACHED_PROCESS", 0)
-        | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
-        close_fds=True,
-    )
+    script = path.parent / "install-update.ps1"
+    # UTF-8 s BOM: Windows PowerShell 5.1 jinak čte skript v kódování ANSI (diakritika v cestě k profilu).
+    script.write_text(install_script(path, os.getpid(), sys.executable, version), encoding="utf-8-sig")
+    (data_dir() / RESULT_FILE).unlink(missing_ok=True)
+    cmd = ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+           "-WindowStyle", "Hidden", "-File", str(script)]
+    flags = winutil.NO_WINDOW | getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    try:
+        # Mimo úlohu (job) procesu Antiviru: když ho spustila hlídací naplánovaná úloha, Windows by po jeho
+        # ukončení ukončil i pomocný skript a instalace by se vůbec nespustila.
+        subprocess.Popen(cmd, creationflags=flags | CREATE_BREAKAWAY_FROM_JOB, close_fds=True)
+    except OSError:
+        subprocess.Popen(cmd, creationflags=flags, close_fds=True)
     log.info("Spuštěna instalace aktualizace: %s", path)
+
+
+def take_install_result() -> dict | None:
+    """Výsledek poslední instalace aktualizace (jednorázově – soubor se pak smaže)."""
+    path = data_dir() / RESULT_FILE
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return None
+    path.unlink(missing_ok=True)
+    return data if isinstance(data, dict) else None
+
+
+def describe_install_result(data: dict) -> tuple[bool, str]:
+    """(úspěch, text) pro oznámení po startu."""
+    version = str(data.get("version") or "")
+    try:
+        code = int(data.get("exit_code"))
+    except (TypeError, ValueError):
+        code = -1
+    target = parse_version(version)
+    if code == 0 and (target is None or current_version() >= target):
+        return True, f"Antivir byl aktualizován na verzi {__version__}."
+    reason = INNO_EXIT_CODES.get(code, f"kód {code}")
+    if code == 0:
+        reason = "instalace proběhla, ale verze se nezměnila"
+    detail = f" ({data['error']})" if data.get("error") else ""
+    return False, (f"Aktualizace na verzi {version or '?'} se nezdařila: {reason}{detail}. Stáhněte instalátor "
+                   "ze stránky vydání a spusťte ho ručně – nastavení i karanténa zůstanou zachované.")
 
 
 def check_due(last_check: float | None, now: float | None = None) -> bool:
