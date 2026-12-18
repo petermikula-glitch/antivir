@@ -1468,6 +1468,15 @@ class App:
             text = f"Aktualizováno {len(ok)} z {len(results)} aplikací"
             if bad:
                 text += ". Nepovedlo se: " + ", ".join(bad)
+            stuck = [r[0] for r in results if not r[1] and r[2] == su.TIMEOUT_TEXT]
+            if stuck:
+                # Zaseknutý tichý instalátor by se zasekl i příště – aplikaci z automatiky vyřadit.
+                excluded = list(self.settings.get("auto_app_exclude"))
+                excluded += [u.id for u in stuck if u.id.lower() not in {e.lower() for e in excluded}]
+                self.settings.set("auto_app_exclude", excluded)
+                text += (". Vynecháno z automatiky (tichá instalace se zasekla): "
+                         + ", ".join(u.name for u in stuck)
+                         + " – aktualizujte je v Nástrojích tlačítkem „S průvodcem instalátoru“")
             self.add_history("warn" if bad else "info", "Aktualizace aplikací", text)
             self.notify("Aktualizace aplikací dokončena", text[:240])
             page = self.pages["tools"]

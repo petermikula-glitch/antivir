@@ -270,7 +270,7 @@ def test_count_files_does_not_read_content(tmp_path, monkeypatch):
     monkeypatch.setattr("builtins.open", spy)
     assert scanner.count_files([str(d)]) == 4
     assert opened == []  # jen názvy, žádné čtení souborů
-    assert scanner.count_files([str(d)], cancel=lambda: True) == 4  # přerušení se kontroluje po 500 souborech
+    assert scanner.count_files([str(d)], cancel=lambda: True) is None  # přerušení hned (2.0.5)
     monkeypatch.setattr("builtins.open", real_open)
     seen = [0]
     wanted = sorted(os.path.basename(p) for p in scanner.iter_files([str(d)], seen))

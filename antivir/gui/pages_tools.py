@@ -48,13 +48,18 @@ class ToolsPage(Page):
         acts.pack(fill="x")
         ttk.Button(acts, text="Aktualizovat vybrané", command=lambda: self._upgrade(False)).pack(side="left")
         ttk.Button(acts, text="Aktualizovat vše", command=lambda: self._upgrade(True)).pack(side="left", padx=6)
-        ttk.Button(acts, text="Vynechat / zahrnout v automatice", command=self._toggle_exclude).pack(side="left")
+        ttk.Button(acts, text="S průvodcem instalátoru",
+                   command=lambda: self._upgrade(False, interactive=True)).pack(side="left")
+        ttk.Button(acts, text="Vynechat / zahrnout", command=self._toggle_exclude).pack(side="left", padx=6)
         self.auto_var = tk.BooleanVar(value=bool(app.settings.get("auto_app_updates")))
         ttk.Checkbutton(tab, variable=self.auto_var, command=self._toggle_auto, text=(
             "Jednou týdně aktualizovat aplikace automaticky na pozadí (tiše, bez oken)")).pack(anchor="w", pady=(8, 0))
         ttk.Label(tab, style="Sub.TLabel", wraplength=800, text=(
-            "Aplikace s neznámou verzí a ty, které vynecháte, se automaticky neaktualizují. Instalátory, které "
-            "potřebují práva správce, si o ně Windows řekne.")).pack(anchor="w")
+            "Vynechané aplikace se neaktualizují automaticky ani tlačítkem „Aktualizovat vše“; automaticky se "
+            "neaktualizují ani aplikace s neznámou verzí. Když se instalace aplikace v tichém režimu zasekne "
+            "(některé velké instalátory čekají na odpověď), použijte „S průvodcem instalátoru“ – instalátor pak "
+            "ukáže své okno. Aplikace, jejíž tichá instalace se zasekne při automatické aktualizaci, se vynechá "
+            "sama. Instalátory, které potřebují práva správce, si o ně Windows řekne.")).pack(anchor="w")
 
         # ---------------------------------------------------------- skartovač
         tab = ttk.Frame(nb, padding=12)
@@ -172,16 +177,21 @@ class ToolsPage(Page):
         self.upd_tree.delete(*self.upd_tree.get_children())
         excluded = {e.lower() for e in self.app.settings.get("auto_app_exclude")}
         for i, u in enumerate(updates):
-            name = u.name + ("  (bez automatiky)" if u.id.lower() in excluded else "")
+            name = u.name + ("  (vynecháno)" if u.id.lower() in excluded else "")
             self.upd_tree.insert("", "end", iid=str(i), values=(name, u.version, u.available, u.id))
         self.upd_status.configure(text=f"K aktualizaci: {len(updates)} aplikací" if updates else
                                   "Všechny aplikace jsou aktuální.", foreground=ORANGE if updates else GREEN)
 
-    def _upgrade(self, all_: bool) -> None:
+    def _upgrade(self, all_: bool, interactive: bool = False) -> None:
         if not software_updater.winget_path():
             return
         ids = None
-        if not all_:
+        if all_:
+            ids = software_updater.upgrade_all_targets(self.updates or [], self.app.settings.get("auto_app_exclude"))
+            if ids == []:
+                messagebox.showinfo(APP_NAME, "Všechny nalezené aplikace jsou vynechané.")
+                return
+        else:
             sel = [self.updates[int(i)] for i in self.upd_tree.selection()] if self.updates else []
             if not sel:
                 messagebox.showinfo(APP_NAME, "Vyberte aplikace v seznamu.")
@@ -190,9 +200,11 @@ class ToolsPage(Page):
                 messagebox.showinfo(APP_NAME, "U některých aplikací je ID zkrácené – použijte „Aktualizovat vše“.")
                 return
             ids = sel
-        software_updater.upgrade(ids)
-        self.upd_status.configure(text="Aktualizace běží v samostatném okně. Po dokončení klikněte na "
-                                       "„Vyhledat aktualizace“.", foreground=GRAY)
+        software_updater.upgrade(ids, interactive=interactive)
+        text = "Aktualizace běží v samostatném okně."
+        if interactive:
+            text += " Instalátor ukáže svého průvodce – postupujte podle něj."
+        self.upd_status.configure(text=text + " Po dokončení klikněte na „Vyhledat aktualizace“.", foreground=GRAY)
 
     def _toggle_auto(self) -> None:
         self.app.settings.set("auto_app_updates", bool(self.auto_var.get()))

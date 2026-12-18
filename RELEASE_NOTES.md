@@ -1,3 +1,23 @@
+## Antivir 2.0.5
+
+Aktualizace aplikací (Nástroje → Aktualizace aplikací):
+
+- **Nové tlačítko „S průvodcem instalátoru“.** Některé velké instalátory (např. Brother iPrint&Scan) se v tichém režimu zaseknou, protože čekají na odpověď, kterou bez okna nikdo nedá. S průvodcem ukážou své okno a instalaci dokončíte podle něj.
+- **Vynechané aplikace** (tlačítko „Vynechat / zahrnout“) se už nepřeskakují jen při automatické aktualizaci, ale i při „Aktualizovat vše“.
+- **Zaseknutý instalátor při automatické aktualizaci** se po 15 minutách ukončí i se všemi svými procesy. Dřív zůstal neviditelně běžet a blokoval další instalace. Aplikace se pak sama vynechá z automatiky a Antivir doporučí aktualizovat ji s průvodcem.
+
+Skenování:
+
+- **Tlačítko „Zastavit“ reaguje hned.** Sken dřív čekal, až se dočtou rozpracované soubory. U souborů z cloudu nebo síťového disku to mohlo trvat velmi dlouho, takže zastavení nereagovalo.
+- **Soubory jen v cloudu se přeskakují** (OneDrive, iCloud, Dropbox – „k dispozici online“). Jejich přečtení by je celé stáhlo z internetu, takže úplný sken stahoval celý cloudový disk a byl velmi pomalý. Zkontrolují se, až se stáhnou a otevřou (souborový štít).
+- „Vyčistit seznam“ během skenu vynuluje i počet nálezů, takže počet odpovídá seznamu. Nálezy zůstanou v historii událostí.
+
+Méně planých poplachů při úplném skenu:
+
+- **Webové aplikace s exportem souborů** (např. do PDF s vloženým písmem) se už nehlásí jako „Podvodná stránka HTML: HTML smuggling“. Hlásí se jen stránky, které mají v sobě vložený program, archiv nebo neznámá zakódovaná data.
+- **Knihovny s tečkou v názvu** (`Aspose.Pdf.dll`, `Patagames.Pdf.dll`) a zástupce, které Windows sám vytváří ve složce Poslední soubory (`soubor.zip.lnk`), se už nehlásí jako „dvojitá přípona“.
+- **Doplňky Office v Program Files** (Analytické nástroje, Řešitel) se už nehlásí jako podezřelá makra.
+
 ## Antivir 2.0.4
 
 Microsoft Defender odstraňoval Antivir.exe jako hrozbu (**Behavior:Win32/Execution.A!ml** – „provádí příkazy zadané útočníkem“). Defender ho takto vyhodnotil podle chování programu. Antivir jako nepodepsaný a málo rozšířený program dělal několik věcí, které se běžně vyskytují u malwaru. Ty jsou teď odstraněné:
