@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import gzip
 import hashlib
+import io
 import json
 import logging
 import threading
@@ -38,6 +40,18 @@ def severity_for(rule: str, meta: dict) -> str:
     if score >= 85 and not any(m in upper for m in TOOL_MARKERS):
         return MALWARE
     return SUSPICIOUS
+
+
+RULE_SUFFIXES = (".yar", ".yara", ".yar.gz")
+
+
+def _read_rule_text(path: Path) -> str:
+    """Text pravidel; YARA Forge je uložený komprimovaný (viz yara_forge.RULE_FILE)."""
+    if path.name.lower().endswith(".gz"):
+        data = gzip.decompress(path.read_bytes())
+    else:
+        data = path.read_bytes()
+    return data.decode("utf-8", "replace")
 
 
 _LOAD_LOCK = threading.Lock()  # načítání na pozadí a ruční znovunačtení se nesmí překrývat
@@ -79,7 +93,7 @@ class YaraEngine:
     @staticmethod
     def _rule_files(rule_dirs: list[Path]) -> list[Path]:
         return [f for d in rule_dirs if d.is_dir() for f in sorted(d.iterdir())
-                if f.suffix.lower() in (".yar", ".yara")]
+                if f.name.lower().endswith(RULE_SUFFIXES)]
 
     @staticmethod
     def _fingerprint(files: list[Path]) -> str:
@@ -100,7 +114,7 @@ class YaraEngine:
             stored = json.loads(meta.read_text(encoding="utf-8"))
             if stored.get("fingerprint") != fingerprint:
                 return False
-            self.rules = yara.load(str(self.cache_path))
+            self.rules = yara.load(file=io.BytesIO(gzip.decompress(self.cache_path.read_bytes())))
             self.rule_files = stored.get("files", [])
             self.error = None
             return True
@@ -114,7 +128,10 @@ class YaraEngine:
             return
         try:
             self.cache_path.parent.mkdir(parents=True, exist_ok=True)
-            rules.save(str(self.cache_path))
+            buf = io.BytesIO()
+            rules.save(file=buf)
+            # komprimovaně: zkompilovaná pravidla obsahují hledané úryvky škodlivého kódu
+            self.cache_path.write_bytes(gzip.compress(buf.getvalue(), compresslevel=1, mtime=0))
             self.cache_path.with_suffix(".json").write_text(
                 json.dumps({"fingerprint": fingerprint, "files": self.rule_files}), encoding="utf-8")
         except Exception as exc:
@@ -140,21 +157,24 @@ class YaraEngine:
         if self._load_cache(fingerprint, files):
             return
         sources: dict[str, str] = {}
+        names: list[str] = []
         for f in files:
             # Každý soubor zkompilujeme zvlášť, aby jeden vadný nerozbil ostatní.
             try:
-                yara.compile(filepath=str(f))
+                text = _read_rule_text(f)
+                yara.compile(source=text)
             except Exception as exc:
                 log.warning("Pravidlo %s nelze načíst: %s", f, exc)
                 continue
-            sources[f"ns{len(sources)}"] = str(f)
-        self.rule_files = list(sources.values())
+            sources[f"ns{len(sources)}"] = text
+            names.append(str(f))
+        self.rule_files = names
         if not sources:
             self.rules = None
             self.error = "žádná YARA pravidla"
             return
         try:
-            rules = yara.compile(filepaths=sources)
+            rules = yara.compile(sources=sources)
         except Exception as exc:
             self.rules = None
             self.error = str(exc)
