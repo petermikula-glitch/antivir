@@ -65,3 +65,131 @@ def scan_file(path: str, timeout: int = 120) -> tuple[bool | None, str | None]:
         m = THREAT_RE.search(out)
         return True, (m.group(1).strip() if m else "hrozba nalezena")
     return None, None
+
+
+# ------------------------------------------------ řízený přístup ke složkám
+CFA_KEYS = (r"SOFTWARE\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\Controlled Folder Access",
+            r"SOFTWARE\Microsoft\Windows Defender\Windows Defender Exploit Guard\Controlled Folder Access")
+CFA_BLOCK = 1  # 0 vypnuto, 1 blokovat, 2 jen auditovat, 3/4 jen zápis na disk (ne soubory)
+CFA_MARKER = "defender-allowed.txt"  # Antivir se už povolil (cesta k Antivir.exe)
+REPUTATION_RULE = "01443614-cd74-433a-b99e-2ecdc07bfc25"  # ASR: blokovat neznámé a nové programy
+
+
+def _reg_reader():
+    import winreg
+
+    def read(key: str, value: str | None = None):
+        """value=None → seznam názvů hodnot klíče; jinak hodnota (None, když chybí)."""
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key) as k:
+                if value is not None:
+                    return winreg.QueryValueEx(k, value)[0]
+                names, i = [], 0
+                while True:
+                    try:
+                        names.append(winreg.EnumValue(k, i)[0])
+                    except OSError:
+                        return names
+                    i += 1
+        except FileNotFoundError:
+            return None
+    return read
+
+
+def cfa_mode(reader=None) -> int | None:
+    """Stav řízeného přístupu ke složkám podle registru (bez PowerShellu), None = nelze zjistit."""
+    if reader is None:
+        if not IS_WINDOWS:
+            return None
+        reader = _reg_reader()
+    try:
+        for key in CFA_KEYS:  # zásada (GPO/Intune) má přednost
+            value = reader(key, "EnableControlledFolderAccess")
+            if value is not None:
+                return int(value)
+        return 0
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def _marker_path() -> Path:
+    from .config import data_dir
+
+    return data_dir() / CFA_MARKER
+
+
+def cfa_app_allowed(exe: str, reader=None) -> bool | None:
+    """Smí program měnit chráněné složky? Seznam povolených programů běžný uživatel často nepřečte –
+    pak rozhoduje značka, kterou si Antivir uloží, když se povolí sám."""
+    norm = os.path.normcase(os.path.abspath(exe))
+    try:
+        if _marker_path().read_text(encoding="utf-8").strip() == norm:
+            return True
+    except OSError:
+        pass
+    if reader is None:
+        if not IS_WINDOWS:
+            return None
+        reader = _reg_reader()
+    unknown = False
+    for key in CFA_KEYS:
+        try:
+            names = reader(key + r"\AllowedApplications")
+        except OSError:  # přístup odepřen
+            unknown = True
+            continue
+        if names and norm in {os.path.normcase(n) for n in names}:
+            return True
+    return None if unknown else False
+
+
+def mark_cfa_allowed(exe: str) -> None:
+    try:
+        path = _marker_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(os.path.normcase(os.path.abspath(exe)), encoding="utf-8")
+    except OSError as exc:
+        log.debug("Značku povolení nelze uložit: %s", exc)
+
+
+def cfa_blocks(exe: str | None, mode: int | None = None, allowed: bool | None = None) -> bool:
+    """True, když by Defender Antiviru zakázal měnit soubory v chráněných složkách (a ukázal oznámení)."""
+    mode = cfa_mode() if mode is None else mode
+    if mode != CFA_BLOCK or not exe:
+        return False
+    if allowed is None:
+        allowed = cfa_app_allowed(exe)
+    return allowed is not True
+
+
+def self_allowed(exe: str | None) -> bool:
+    """Povolil se už Antivir (z této cesty) ve zpřísněném Defenderu? Podle značky, registr nečte."""
+    if not exe:
+        return False
+    try:
+        return _marker_path().read_text(encoding="utf-8").strip() == os.path.normcase(os.path.abspath(exe))
+    except OSError:
+        return False
+
+
+def allow_self_steps(exe: str) -> list[str]:
+    """Příkazy PowerShellu (pro správce), aby zpřísněný Defender neblokoval Antivir ani jeho aktualizace.
+
+    - řízený přístup ke složkám: Antivir smí v Dokumentech apod. vytvářet návnady a přesouvat hrozby
+      do karantény,
+    - pravidlo ASR „neznámé a nové programy“: nová verze Antiviru i její instalátor jsou pár hodin po
+      vydání „neznámé“. Výjimka platí jen pro pravidla ASR (antivirová kontrola Defenderu běží dál) a jen
+      pro složku programu a složku se staženými aktualizacemi (tam se rozbaluje i instalátor)."""
+    from .config import data_dir
+    from .winutil import ps_quote
+
+    folders = [str(Path(exe).parent), str(data_dir() / "updates")]
+    return [f"Add-MpPreference -ControlledFolderAccessAllowedApplications {ps_quote(exe)}",
+            "Add-MpPreference -AttackSurfaceReductionOnlyExclusions " + ",".join(ps_quote(f) for f in folders)]
+
+
+def app_exe() -> str | None:
+    """Cesta k Antivir.exe (jen u sestaveného programu; ve vývoji None)."""
+    import sys
+
+    return sys.executable if getattr(sys, "frozen", False) else None

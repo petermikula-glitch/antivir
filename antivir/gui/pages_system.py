@@ -100,6 +100,8 @@ class SecurityPage(Page):
             self.status.configure(text="Hotovo." if ok else "Oprava se neprovedla (zrušeno nebo selhalo).")
             if ok:
                 self.app.root.after(1500, self.run)
+                if c.id in ("cfa", "defender_self") and self.app.engine.ransomware.running:
+                    self.app.restart_shield("ransomware")  # teď už smí vytvořit návnady
 
         self.app.run_bg(lambda: security_check.fix(c.id), done)
 

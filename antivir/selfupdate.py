@@ -226,7 +226,13 @@ try {
         if (-not [Threading.Mutex]::TryOpenExisting('__MUTEX__', [ref]$m)) { break }
         $m.Dispose(); Start-Sleep -Seconds 1
     }
-    $p = Start-Process -FilePath $installer -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS', ('/LOG="' + $installLog + '"')) -PassThru
+    # Instalátor se rozbalí do složky s aktualizacemi (ne do %TEMP%): tu má Antivir ve zpřísněném
+    # Defenderu povolenou, jinak by pravidlo „neznámé a nové programy“ rozbalenou část zablokovalo.
+    $tmpDir = Join-Path (Split-Path -Parent $installer) 'tmp'
+    New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
+    $env:TMP = $tmpDir; $env:TEMP = $tmpDir
+    # Zástupce na ploše se nepřepisuje: řízený přístup ke složkám by zápis na plochu zablokoval.
+    $p = Start-Process -FilePath $installer -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS', '/MERGETASKS="!desktopicon"', ('/LOG="' + $installLog + '"')) -PassThru
     $null = $p.Handle  # bez otevřeného handle by ExitCode zůstal prázdný
     # WaitForExit, ne Start-Process -Wait: to by čekalo i na Antivir, který instalátor na konci spustí.
     $p.WaitForExit()

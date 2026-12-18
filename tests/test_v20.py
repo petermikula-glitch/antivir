@@ -354,7 +354,7 @@ def test_install_script_runs(tmp_path, monkeypatch):
     home.mkdir()
     monkeypatch.setenv("ANTIVIR_HOME", str(home))
     fake_setup = tmp_path / "Setup.bat"
-    fake_setup.write_text(f'@echo %* > "{tmp_path / "args.txt"}"\r\n@exit /b 7\r\n')
+    fake_setup.write_text(f'@echo %* TEMP=%TEMP% > "{tmp_path / "args.txt"}"\r\n@exit /b 7\r\n')
     fake_app = tmp_path / "App.bat"
     fake_app.write_text(f'@echo started %* > "{tmp_path / "app.txt"}"\r\n@exit /b 0\r\n')
     waited = subprocess.Popen(["cmd.exe", "/c", "exit 0"])
@@ -365,7 +365,9 @@ def test_install_script_runs(tmp_path, monkeypatch):
                     str(ps1)], timeout=120, check=True)
     result = json.loads((home / selfupdate.RESULT_FILE).read_text(encoding="utf-8-sig"))
     assert result["exit_code"] == 7 and result["version"] == "9.9.9"
-    assert "/VERYSILENT" in (tmp_path / "args.txt").read_text()
+    args = (tmp_path / "args.txt").read_text()
+    assert "/VERYSILENT" in args and '/MERGETASKS="!desktopicon"' in args
+    assert f"TEMP={tmp_path / 'tmp'}" in args  # instalátor se rozbaluje vedle sebe, ne do %TEMP%
     for _ in range(50):  # původní program se spouští bez čekání
         if (tmp_path / "app.txt").exists():
             break

@@ -6,7 +6,7 @@ import logging
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from .. import APP_NAME, defender_ctl as dc
+from .. import APP_NAME, defender, defender_ctl as dc
 from ..config import IS_WINDOWS
 from .common import BORDER, CARD, FONT, GRAY, GREEN, ORANGE, RED, Page, make_tree
 
@@ -86,8 +86,13 @@ class DefenderPage(Page):
         for action in (1, 6, 2, 0):
             ttk.Button(row, text=dc.ASR_ACTIONS[action],
                        command=lambda a=action: self._set_rules(a)).pack(side="left", padx=4)
-        ttk.Button(tab, text="Povolit program, který pravidla nebo chráněné složky blokují…",
-                   command=self._allow).pack(anchor="w", pady=8)
+        row = ttk.Frame(tab)
+        row.pack(anchor="w", pady=8)
+        ttk.Button(row, text="Povolit program, který pravidla nebo chráněné složky blokují…",
+                   command=self._allow).pack(side="left")
+        if defender.app_exe():
+            ttk.Button(row, text="Povolit Antivir a jeho aktualizace",
+                       command=self._allow_self).pack(side="left", padx=6)
 
         # ------------------------------------------------------- historie
         tab = ttk.Frame(nb, padding=12)
@@ -226,6 +231,10 @@ class DefenderPage(Page):
                                           filetypes=[("Programy", "*.exe"), ("Vše", "*.*")])
         if path:
             self._admin("Povoluji program", lambda: dc.allow_program(path), f"Program {path} byl povolen.")
+
+    def _allow_self(self) -> None:
+        self._admin("Povoluji Antivir", dc.allow_self,
+                    "Antivir a jeho aktualizace jsou ve zpřísněném Defenderu povolené.")
 
     def _scan(self, kind: str) -> None:
         self.msg.configure(text=f"{'Rychlý' if kind == 'quick' else 'Úplný'} sken Defenderem běží na pozadí…",

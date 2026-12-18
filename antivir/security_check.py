@@ -8,7 +8,7 @@ import subprocess
 import time
 from dataclasses import dataclass
 
-from . import software_updater, winutil
+from . import defender, software_updater, winutil
 from .config import IS_WINDOWS
 
 log = logging.getLogger(__name__)
@@ -37,7 +37,10 @@ try { $s = Get-MpComputerStatus -ErrorAction Stop
 try { $p = Get-MpPreference -ErrorAction Stop
       $r.cfa = [int]$p.EnableControlledFolderAccess; $r.pua = [int]$p.PUAProtection
       $r.np = [int]$p.EnableNetworkProtection
-      $r.asr_on = @($p.AttackSurfaceReductionRules_Actions | Where-Object { $_ -eq 1 }).Count } catch {}
+      $r.asr_on = @($p.AttackSurfaceReductionRules_Actions | Where-Object { $_ -eq 1 }).Count
+      $ids = @($p.AttackSurfaceReductionRules_Ids); $acts = @($p.AttackSurfaceReductionRules_Actions)
+      for ($i = 0; $i -lt $ids.Count; $i++) {
+          if ([string]$ids[$i] -eq '01443614-cd74-433a-b99e-2ecdc07bfc25') { $r.asr_rep = [int]$acts[$i] } } } catch {}
 try { $r.fw = @(Get-NetFirewallProfile -ErrorAction Stop |
       ForEach-Object { @{ name = [string]$_.Name; enabled = ([string]$_.Enabled -eq 'True') } }) } catch {}
 try { $d = (New-Object -ComObject Microsoft.Update.AutoUpdate).Results.LastInstallationSuccessDate
@@ -283,6 +286,17 @@ def evaluate(data: dict) -> list[Check]:
                                 "Doporučeno: Defender pak nedovolí neznámým programům měnit Dokumenty, "
                                 "Obrázky a další složky (silná ochrana proti ransomwaru). Některé programy "
                                 "bude potřeba povolit ručně.", "Zapnout"))
+        exe = defender.app_exe()
+        if exe and (cfa == 1 or data.get("asr_rep") == 1) and not defender.self_allowed(exe):
+            what = []
+            if cfa == 1:
+                what.append("řízený přístup ke složkám mu nedovolí přesouvat hrozby z Dokumentů či Plochy do "
+                            "karantény a vytvářet návnady proti ransomwaru")
+            if data.get("asr_rep") == 1:
+                what.append("pravidlo „Blokovat neznámé a nové programy“ zablokuje instalátor nové verze")
+            checks.append(Check("defender_self", "Zpřísněný Defender blokuje Antivir", WARN,
+                                _sentence("; ".join(what)) + ". Povolte Antivir (jen jeho složku a "
+                                "aktualizace).", "Povolit Antivir"))
         pua = data.get("pua")
         if pua == 1:
             checks.append(Check("pua", "Blokování nežádoucích aplikací", OK, "Zapnuto."))
@@ -554,6 +568,10 @@ SETTINGS_URI = {
 }
 
 
+def _sentence(text: str) -> str:
+    return text[:1].upper() + text[1:]
+
+
 def fix(check_id: str) -> bool:
     """Provede opravu. True = provedeno (nebo otevřeno nastavení)."""
     if check_id == "bitlocker":
@@ -576,6 +594,10 @@ def fix(check_id: str) -> bool:
 
         hardening.protect_scripts()
         return hardening.scripts_protected() is not False
+    if check_id == "defender_self":
+        from . import defender_ctl
+
+        return defender_ctl.allow_self()[0]
     if check_id == "uac":
         subprocess.Popen(["UserAccountControlSettings.exe"])
         return True
@@ -594,7 +616,12 @@ def fix(check_id: str) -> bool:
     script = scripts.get(check_id)
     if not script:
         return False
+    exe = defender.app_exe()
+    if check_id == "cfa" and exe:  # Antivir sám musí smět do chráněných složek (karanténa, návnady)
+        script += "; " + "; ".join(defender.allow_self_steps(exe))
     ok = winutil.run_elevated_powershell(script, timeout=600)
+    if ok and check_id == "cfa" and exe:
+        defender.mark_cfa_allowed(exe)
     if not ok and check_id == "firewall":
         winutil.open_uri(SETTINGS_URI["firewall"])
     return ok
