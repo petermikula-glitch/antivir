@@ -1,3 +1,14 @@
+## Antivir 2.0.6
+
+Oprava aktualizace Antiviru z programu.
+
+- **Antivir se při aktualizaci opravdu ukončí.** Po zavření okna mohl proces Antiviru běžet dál bez okna, protože čekal na dokončení úloh na pozadí (např. rozečteného souboru při skenu). Instalátor pak čekal, až Antivir skončí, a aktualizace se nenainstalovala. Teď se Antivir nejpozději za 3 sekundy ukončí.
+- **Instalátor už nečeká donekonečna.** Když Antivir ani po minutě neskončí, instalátor ho ukončí sám a aktualizaci dokončí.
+- **Když se instalace nepovede**, spustí se znovu původní verze, aby počítač nezůstal bez ochrany. Antivir pak oznámí, proč se aktualizace nezdařila.
+- **Když instalátor hned skončí** (např. ho zablokuje Windows nebo jiný antivirus), Antivir se nezavře a ukáže chybu.
+
+Pokud máte verzi 2.0.3 nebo starší, nainstalujte tuto verzi jednou ručně: stáhněte `Antivir-Setup-2.0.6.exe` níže a spusťte ho. Starší verze aktualizovaly přes skrytý skript PowerShellu, který mohl Microsoft Defender zablokovat.
+
 ## Antivir 2.0.5
 
 Aktualizace aplikací (Nástroje → Aktualizace aplikací):

@@ -29,6 +29,17 @@ def acquire_single_instance() -> bool:
     return ctypes.windll.kernel32.GetLastError() != 183  # ERROR_ALREADY_EXISTS
 
 
+def release_single_instance() -> None:
+    """Uvolní zámek jediné instance hned (ne až s koncem procesu) – instalátor aktualizace na něj čeká."""
+    global _mutex
+    if not IS_WINDOWS or not _mutex:
+        return
+    import ctypes
+
+    ctypes.windll.kernel32.CloseHandle(_mutex)
+    _mutex = None
+
+
 # ---------------------------------------------------------------- autostart
 def _launch_command() -> str:
     if getattr(sys, "frozen", False):

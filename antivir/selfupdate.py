@@ -200,7 +200,8 @@ def is_installed_copy() -> bool:
 PENDING_FILE = "update-pending.json"
 INSTALL_LOG = "update-install.log"
 CREATE_BREAKAWAY_FROM_JOB = 0x01000000
-PENDING_WAIT = 15 * 60  # do té doby se nedokončená instalace nepovažuje za neúspěšnou
+PENDING_WAIT = 15 * 60
+START_CHECK = 2.5  # s: instalátor, který hned skončí, se nespustil  # do té doby se nedokončená instalace nepovažuje za neúspěšnou
 
 
 def installer_command(installer: Path, log_path: Path) -> str:
@@ -208,7 +209,7 @@ def installer_command(installer: Path, log_path: Path) -> str:
 
     Instalátor sám počká, až se Antivir ukončí (viz [Code] v antivir.iss), a po instalaci ho spustí.
     Zástupce na ploše nepřepisuje – řízený přístup ke složkám by zápis na plochu zablokoval."""
-    return (f'"{installer}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS '
+    return (f'"{installer}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /FORCECLOSEAPPLICATIONS '
             f'/MERGETASKS="!desktopicon" /LOG="{log_path}"')
 
 
@@ -228,12 +229,25 @@ def launch_installer(path: Path, version: str = "") -> None:
     cmd = installer_command(path, log_path)
     flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     try:
-        # Mimo úlohu (job) procesu Antiviru: když ho spustila hlídací naplánovaná úloha, Windows by po jeho
-        # ukončení ukončil i instalátor.
-        subprocess.Popen(cmd, creationflags=flags | CREATE_BREAKAWAY_FROM_JOB, close_fds=True)
-    except OSError:
-        subprocess.Popen(cmd, creationflags=flags, close_fds=True)
-    log.info("Spuštěna instalace aktualizace: %s", path)
+        try:
+            # Mimo úlohu (job) procesu Antiviru: když ho spustila hlídací naplánovaná úloha, Windows by po jeho
+            # ukončení ukončil i instalátor.
+            proc = subprocess.Popen(cmd, creationflags=flags | CREATE_BREAKAWAY_FROM_JOB, close_fds=True)
+        except OSError:
+            proc = subprocess.Popen(cmd, creationflags=flags, close_fds=True)
+    except OSError as exc:
+        (folder / PENDING_FILE).unlink(missing_ok=True)
+        raise UpdateError(f"Instalátor se nepodařilo spustit (zablokoval ho Windows nebo antivirus?): {exc}") from exc
+    # Instalátor čeká, až se Antivir ukončí – kdyby skončil hned, nic by se nenainstalovalo a Antivir by se
+    # zbytečně zavřel.
+    try:
+        code = proc.wait(timeout=START_CHECK)
+    except subprocess.TimeoutExpired:
+        log.info("Spuštěna instalace aktualizace: %s", path)
+        return
+    (folder / PENDING_FILE).unlink(missing_ok=True)
+    raise UpdateError(f"Instalátor hned skončil (kód {code}) – možná ho zablokoval Windows nebo antivirus. "
+                      f"Podrobnosti: {log_path}")
 
 
 def _log_tail(path: Path, lines: int = 400) -> str:

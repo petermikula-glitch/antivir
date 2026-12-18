@@ -15,15 +15,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from antivir import selfupdate  # noqa: E402
 
-HOLD = 6
-
-
-def main() -> int:
-    setup = Path(sys.argv[1]).resolve()
-    log = Path(os.environ.get("RUNNER_TEMP", ".")) / "ci-install.log"
+def run(setup: Path, hold: int, min_wait: float) -> bool:
+    """hold = jak dlouho „Antivir“ drží zámek; instalátor musí počkat aspoň min_wait s a skončit kódem 0."""
+    log = Path(os.environ.get("RUNNER_TEMP", ".")) / f"ci-install-{hold}.log"
     holder = subprocess.Popen(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
                                "$m = [Threading.Mutex]::new($true, 'Local\\AntivirSingleInstance'); "
-                               f"Start-Sleep -Seconds {HOLD}; $m.ReleaseMutex()"])
+                               f"Start-Sleep -Seconds {hold}; $m.ReleaseMutex()"])
     time.sleep(2.5)  # PowerShell musí zámek stihnout vytvořit
     start = time.monotonic()
     proc = subprocess.Popen(selfupdate.installer_command(setup, log))
@@ -36,13 +33,21 @@ def main() -> int:
     print(f"Kód: {code}, trvání: {elapsed:.1f} s, Antivir.exe: {exe.exists()}")
     subprocess.run(["taskkill.exe", "/F", "/IM", "Antivir.exe"], capture_output=True)  # spustil ho [Run]
     if code != 0 or not exe.exists():
-        print("CHYBA: tichá instalace selhala")
-        return 1
-    if elapsed < HOLD - 3:
+        print(f"CHYBA: tichá instalace selhala (zámek {hold} s)")
+        return False
+    if elapsed < min_wait:
         print("CHYBA: instalátor nepočkal na ukončení Antiviru")
-        return 1
-    print("OK   tichá aktualizace")
-    return 0
+        return False
+    print(f"OK   tichá aktualizace (zámek {hold} s)")
+    return True
+
+
+def main() -> int:
+    setup = Path(sys.argv[1]).resolve()
+    ok = run(setup, 6, 3)
+    # Antivir, který se neukončí (visí): instalátor čeká minutu a pak pokračuje (jinak by aktualizace selhala).
+    ok = run(setup, 80, 55) and ok
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":
