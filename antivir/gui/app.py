@@ -1674,6 +1674,10 @@ class App:
                 selfupdate.launch_installer(path, info.version_text)
             except Exception as exc:
                 page.set_app_status(f"Instalaci nelze spustit: {exc}", error=True)
+                self.add_history("warn", "Aktualizace", f"Instalaci nelze spustit: {exc}")
+                if self.window_visible():
+                    messagebox.showerror(APP_NAME, f"Instalaci aktualizace nelze spustit.\n\n{exc}\n\n"
+                                         "Stáhněte instalátor ze stránky vydání a spusťte ho ručně.")
                 return
             self.notify(APP_NAME, f"Instaluji verzi {info.version_text} – Antivir se za chvíli znovu spustí.", True)
             self.root.after(1500, lambda: self.quit("update"))
@@ -1782,4 +1786,25 @@ def run_gui(minimized: bool = False, scan_paths: list[str] | None = None, uri: s
         root.after(500, lambda: app.handle_uri(uri))
     log.info("%s %s spuštěn", APP_NAME, __version__)
     root.mainloop()
+    finish_process()
     return 0
+
+
+EXIT_GRACE = 3.0
+
+
+def finish_process(grace: float = EXIT_GRACE, exit_fn=os._exit) -> threading.Timer:
+    """Po zavření okna: uvolnit zámek jediné instance a nejpozději za pár sekund proces opravdu ukončit.
+
+    Python při ukončení čeká na vlákna na pozadí (např. rozečtený soubor zastaveného skenu nebo soubor
+    z cloudu). Proces by pak běžel dál bez okna, držel zámek a instalátor aktualizace by ho nedočkal."""
+    winutil.release_single_instance()
+    for handler in logging.getLogger().handlers:
+        try:
+            handler.flush()
+        except Exception:
+            pass
+    timer = threading.Timer(grace, lambda: exit_fn(0))
+    timer.daemon = True
+    timer.start()
+    return timer

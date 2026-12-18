@@ -21,7 +21,8 @@ def reader_from(values: dict, denied: set = frozenset()):
     return read
 
 
-def test_cfa_mode_reads_policy_first():
+def test_cfa_mode_reads_policy_first(tmp_path, monkeypatch):
+    monkeypatch.setenv("ANTIVIR_HOME", str(tmp_path))  # bez zapamatovaného stavu
     assert defender.cfa_mode(reader_from({(PREF, "EnableControlledFolderAccess"): 1})) == 1
     assert defender.cfa_mode(reader_from({(POLICY, "EnableControlledFolderAccess"): 0,
                                           (PREF, "EnableControlledFolderAccess"): 1})) == 0
