@@ -301,14 +301,26 @@ class RansomwareGuard:
                     if not intact:
                         if IS_WINDOWS and exists:
                             _set_attrs(path, 0x80)  # odebrat skrytí, aby šlo přepsat
-                        with open(path, "wb") as fh:
-                            fh.write(CANARY_CONTENT)
+                        try:
+                            with open(path, "wb") as fh:
+                                fh.write(CANARY_CONTENT)
+                        except PermissionError:
+                            if IS_WINDOWS:
+                                # Nejspíš řízený přístup ke složkám: další pokusy by Defender jen znovu
+                                # oznamoval – zapamatovat a přestat.
+                                from . import defender
+
+                                defender.remember_cfa_mode(defender.CFA_BLOCK)
+                                self.cfa_blocked = True
+                            raise
                     if IS_WINDOWS and (_get_attrs(path) & 0x6) != 0x6:
                         _set_attrs(path, 0x2 | 0x4)  # skrytý + systémový (jen když ještě není)
                     self._canaries[os.path.normcase(path)] = digest
                     count += 1
                 except OSError as exc:
                     log.debug("Návnadu %s nelze vytvořit: %s", path, exc)
+                if self.cfa_blocked and IS_WINDOWS:
+                    break
         if self.cfa_blocked:
             log.info("Řízený přístup ke složkám nedovoluje Antiviru měnit chráněné složky – nové návnady se "
                      "nevytvářejí (hlídá se %d existujících)", count)

@@ -157,6 +157,8 @@ def gather(app_updates: list | None = None) -> dict:
     if not IS_WINDOWS:
         return data
     data.update(winutil.powershell_json(GATHER_SCRIPT, timeout=90) or {})
+    if data.get("cfa") is not None:
+        defender.remember_cfa_mode(data["cfa"])  # registr Defenderu běžný uživatel často nepřečte
     policies = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"
     data["uac"] = _reg_dword("HKLM", policies, "EnableLUA")
     data["uac_prompt"] = _reg_dword("HKLM", policies, "ConsentPromptBehaviorAdmin")

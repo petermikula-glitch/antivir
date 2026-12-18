@@ -97,7 +97,10 @@ def _reg_reader():
 
 
 def cfa_mode(reader=None) -> int | None:
-    """Stav řízeného přístupu ke složkám podle registru (bez PowerShellu), None = nelze zjistit."""
+    """Stav řízeného přístupu ke složkám, None = nelze zjistit.
+
+    Nejdřív registr (bez PowerShellu). Klíče Defenderu ale běžný uživatel často nepřečte – pak platí stav
+    zjištěný Kontrolou zabezpečení (Get-MpPreference), nebo že Defender zápis Antiviru už jednou zablokoval."""
     if reader is None:
         if not IS_WINDOWS:
             return None
@@ -107,8 +110,32 @@ def cfa_mode(reader=None) -> int | None:
             value = reader(key, "EnableControlledFolderAccess")
             if value is not None:
                 return int(value)
-        return 0
     except (OSError, ValueError, TypeError):
+        return cached_cfa_mode()
+    cached = cached_cfa_mode()
+    return 0 if cached is None else cached
+
+
+CFA_CACHE = "defender-cfa.txt"
+
+
+def remember_cfa_mode(mode) -> None:
+    from .config import data_dir
+
+    try:
+        path = data_dir() / CFA_CACHE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(str(int(mode)), encoding="utf-8")
+    except (OSError, ValueError, TypeError):
+        pass
+
+
+def cached_cfa_mode() -> int | None:
+    from .config import data_dir
+
+    try:
+        return int((data_dir() / CFA_CACHE).read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
         return None
 
 
@@ -155,8 +182,8 @@ def mark_cfa_allowed(exe: str) -> None:
 def cfa_blocks(exe: str | None, mode: int | None = None, allowed: bool | None = None) -> bool:
     """True, když by Defender Antiviru zakázal měnit soubory v chráněných složkách (a ukázal oznámení)."""
     mode = cfa_mode() if mode is None else mode
-    if mode != CFA_BLOCK or not exe:
-        return False
+    if not exe or (mode is not None and mode != CFA_BLOCK):
+        return False  # (stav neznámý → raději nezapisovat, Defender by každý pokus oznámil)
     if allowed is None:
         allowed = cfa_app_allowed(exe)
     return allowed is not True

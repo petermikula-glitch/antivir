@@ -61,3 +61,67 @@ def test_launch_installer_detects_immediate_exit(tmp_path, monkeypatch):
     selfupdate.launch_installer(slow, "9.9.9")  # běží dál → v pořádku
     assert time.monotonic() - t0 < 5
     assert (tmp_path / "home" / selfupdate.PENDING_FILE).exists()
+
+
+def test_iss_keeps_all_sections():
+    text = (Path(__file__).resolve().parents[1] / "installer" / "antivir.iss").read_text(encoding="utf-8")
+    for section in ("[Setup]", "[Languages]", "[Tasks]", "[Files]", "[Icons]", "[Registry]", "[Run]",
+                    "[InstallDelete]", "[UninstallRun]", "[UninstallDelete]", "[Code]"):
+        assert f"\n{section}\n" in text, section
+    assert text.index("[Code]") < text.index("const")
+
+
+def test_unknown_cfa_state_counts_as_blocking(tmp_path, monkeypatch):
+    from antivir import defender
+
+    monkeypatch.setenv("ANTIVIR_HOME", str(tmp_path))
+    exe = str(tmp_path / "Antivir.exe")
+    denied = {defender.CFA_KEYS[0]}
+
+    def reader(key, value=None):
+        if key in denied:
+            raise PermissionError(5, "Přístup byl odepřen")
+        return None
+
+    assert defender.cfa_mode(reader) is None
+    monkeypatch.setattr(defender, "cfa_mode", lambda reader=None: None)
+    assert defender.cfa_blocks(exe, allowed=False)          # neznámý stav → nezapisovat
+    assert not defender.cfa_blocks(exe, allowed=True)
+    monkeypatch.undo()
+    monkeypatch.setenv("ANTIVIR_HOME", str(tmp_path))
+    defender.remember_cfa_mode(0)                           # zjištěno Kontrolou zabezpečení
+    assert defender.cached_cfa_mode() == 0
+    assert defender.cfa_mode(reader) == 0
+    defender.remember_cfa_mode(1)
+    assert defender.cfa_mode(reader) == 1
+    assert defender.cfa_mode(lambda key, value=None: None) == 1  # registr bez hodnoty → poslední zjištěný stav
+
+
+def test_canary_write_denied_stops_and_is_remembered(tmp_path, monkeypatch):
+    from antivir import defender, ransomware
+    from antivir.config import Settings
+
+    monkeypatch.setenv("ANTIVIR_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(ransomware, "IS_WINDOWS", True)
+    monkeypatch.setattr(ransomware, "_set_attrs", lambda *a: None, raising=False)
+    monkeypatch.setattr(ransomware, "_get_attrs", lambda *a: 0x6, raising=False)
+    folders = []
+    for name in ("Dokumenty", "Obrazky"):
+        (tmp_path / name).mkdir()
+        folders.append(str(tmp_path / name))
+    attempts = []
+    real_open = open
+
+    def denied_open(path, mode="r", *a, **kw):
+        if "w" in mode and str(path).startswith(str(tmp_path / "Dokumenty")):
+            attempts.append(path)
+            raise PermissionError(13, "Řízený přístup ke složkám")
+        return real_open(path, mode, *a, **kw)
+
+    monkeypatch.setattr("builtins.open", denied_open)
+    guard = ransomware.RansomwareGuard(Settings())
+    guard.cfa_check = lambda: False
+    assert guard.deploy_canaries(folders) == 0
+    assert len(attempts) == 1 and guard.cfa_blocked          # jediný pokus, žádná další oznámení
+    assert not any((tmp_path / "Obrazky").iterdir())
+    assert defender.cached_cfa_mode() == defender.CFA_BLOCK
