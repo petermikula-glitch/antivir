@@ -17,7 +17,7 @@ from .. import APP_NAME, __version__, ipc, power, processes, report, selfprotect
 from ..behavior import BehaviorAlert
 from ..privacy import DEVICES, DEVICES_ACC, DeviceUse
 from ..virustotal import VirusTotal, VTError
-from ..config import IS_WINDOWS, quick_scan_targets
+from ..config import IS_WINDOWS, data_dir, quick_scan_targets
 from ..engine import Engine, setup_logging
 from ..history import EventHistory
 from ..netshield import NetAlert, block_ip_firewall
@@ -210,6 +210,9 @@ class App:
         root.after(15000, self._self_protect_setup)
         root.after(20000, self._check_integrity)
         root.after(45000, self._check_bad_extensions)
+        # Výsledek instalace aktualizace zapisuje pomocný skript až po skončení instalátoru,
+        # tj. chvíli po spuštění nové verze – proto se kontroluje se zpožděním.
+        root.after(20000, self._report_update_result)
         if self._unexpected:
             root.after(4000, self._report_unexpected_end)
         if scan_paths:
@@ -1618,6 +1621,22 @@ class App:
 
         self.run_bg(lambda: selfupdate.latest_release(repo, token, pre), done, error)
 
+    def _report_update_result(self) -> None:
+        result = selfupdate.take_install_result()
+        if not result:
+            return
+        ok, text = selfupdate.describe_install_result(result)
+        log.info("Výsledek aktualizace: %s (%s)", text, result)
+        if ok:
+            self.add_history("info", "Aktualizace", text)
+            self.notify(APP_NAME, text)
+            return
+        self.add_history("warn", "Aktualizace", text)
+        url = f"https://github.com/{self.settings.get('update_repo')}/releases/latest"
+        self._alert("Aktualizace se nezdařila", text[:200], "Aktualizace se nezdařila",
+                    text + f"\n\nPodrobnosti jsou v souboru {data_dir() / 'update-install.log'}.",
+                    [("Otevřít stránku s novou verzí", lambda: winutil.open_uri(url)), ("Zavřít", None)])
+
     def install_app_update(self, confirm: bool = True) -> None:
         info = self.pending_update
         if info is None or self._app_updating:
@@ -1641,7 +1660,7 @@ class App:
             self._app_updating = False
             self.add_history("info", "Aktualizace", f"Instaluji Antivir {info.version_text}")
             try:
-                selfupdate.launch_installer(path)
+                selfupdate.launch_installer(path, info.version_text)
             except Exception as exc:
                 page.set_app_status(f"Instalaci nelze spustit: {exc}", error=True)
                 return

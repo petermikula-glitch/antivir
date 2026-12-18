@@ -310,3 +310,62 @@ def test_yara_reload_while_matching(tmp_path):
         for t in threads:
             t.join()
     assert y.rules is not None and cache.exists()
+
+
+# ------------------------------------------------------- instalace aktualizace (2.0.2)
+def test_install_script_and_result(tmp_path, monkeypatch):
+    from antivir import selfupdate
+
+    monkeypatch.setenv("ANTIVIR_HOME", str(tmp_path / "home"))
+    script = selfupdate.install_script(Path("C:/Users/Petr O'Žák/Setup.exe"), 4321, "C:/Program/Antivir.exe", "9.9.9")
+    assert "$pidToWait = 4321" in script
+    assert "'C:/Users/Petr O''Žák/Setup.exe'" in script          # apostrof v cestě je zdvojený
+    assert "/CLOSEAPPLICATIONS" in script and "WaitForExit" in script and "-Wait " not in script
+    assert "TryOpenExisting('Local\\AntivirSingleInstance'" in script
+    assert "__" not in script.replace("__init__", "")             # žádný nenahrazený zástupný text
+
+    (tmp_path / "home").mkdir(exist_ok=True)
+    assert selfupdate.take_install_result() is None
+    (tmp_path / "home" / selfupdate.RESULT_FILE).write_text('{"version": "9.9.9", "exit_code": 2, "error": ""}')
+    result = selfupdate.take_install_result()
+    assert result["exit_code"] == 2 and selfupdate.take_install_result() is None  # jen jednou
+    ok, text = selfupdate.describe_install_result(result)
+    assert not ok and "9.9.9" in text and "Antivir ještě běžel" in text
+    ok, text = selfupdate.describe_install_result({"version": selfupdate.__version__, "exit_code": 0})
+    assert ok and selfupdate.__version__ in text
+    ok, text = selfupdate.describe_install_result({"version": "9.9.9", "exit_code": 0})
+    assert not ok and "verze se nezměnila" in text
+    ok, text = selfupdate.describe_install_result({"version": "9.9.9", "exit_code": -1, "error": "blokováno"})
+    assert not ok and "blokováno" in text
+
+
+@win
+def test_install_script_runs(tmp_path, monkeypatch):
+    """Pomocný skript ve skutečném PowerShellu: počká na proces, spustí „instalátor“, zapíše výsledek
+    a po neúspěchu spustí původní program."""
+    import json
+    import subprocess
+
+    from antivir import selfupdate
+
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("ANTIVIR_HOME", str(home))
+    fake_setup = tmp_path / "Setup.bat"
+    fake_setup.write_text(f'@echo %* > "{tmp_path / "args.txt"}"\r\n@exit /b 7\r\n')
+    fake_app = tmp_path / "App.bat"
+    fake_app.write_text(f'@echo started %* > "{tmp_path / "app.txt"}"\r\n@exit /b 0\r\n')
+    waited = subprocess.Popen(["cmd.exe", "/c", "exit 0"])
+    waited.wait()
+    ps1 = tmp_path / "install.ps1"
+    ps1.write_text(selfupdate.install_script(fake_setup, waited.pid, str(fake_app), "9.9.9"), encoding="utf-8-sig")
+    subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
+                    str(ps1)], timeout=120, check=True)
+    result = json.loads((home / selfupdate.RESULT_FILE).read_text(encoding="utf-8-sig"))
+    assert result["exit_code"] == 7 and result["version"] == "9.9.9"
+    assert "/VERYSILENT" in (tmp_path / "args.txt").read_text()
+    for _ in range(50):  # původní program se spouští bez čekání
+        if (tmp_path / "app.txt").exists():
+            break
+        time.sleep(0.2)
+    assert "--minimized" in (tmp_path / "app.txt").read_text()
