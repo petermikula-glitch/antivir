@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import threading
@@ -10,7 +11,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from . import motw
-from .config import IS_WINDOWS, Settings, quarantine_dir
+from .config import IS_WINDOWS, Settings, data_dir, quarantine_dir
 from .quarantine import Quarantine
 from .scanner import Scanner, ScanResult
 
@@ -26,6 +27,11 @@ except Exception:  # pragma: no cover
 # Rozpracovaná stahování – zkontrolují se až po přejmenování na finální název.
 PARTIAL_EXT = (".crdownload", ".part", ".partial", ".download", ".tmp", ".opdownload")
 SETTLE_SECONDS = 1.5
+
+
+DOWNLOAD_SEEN_FILE = "downloads-seen.json"
+DOWNLOAD_REPEAT = 30 * 86400  # stejný stažený soubor znovu ohlásit nejdřív po 30 dnech
+DOWNLOAD_SEEN_MAX = 4000
 
 
 @dataclass
@@ -87,7 +93,7 @@ class RealtimeProtector:
         self._stop = threading.Event()
         self._worker: threading.Thread | None = None
         self.watched: list[str] = []
-        self._downloads_seen: dict[str, float] = {}
+        self._downloads_seen: dict[str, float] | None = None  # načte se při prvním staženém souboru
 
     @property
     def available(self) -> bool:
@@ -217,15 +223,43 @@ class RealtimeProtector:
         return event
 
     def _first_download(self, sha256: str) -> bool:
-        """Každý stažený soubor hlásit jen jednou (zápis vyvolá více událostí)."""
-        now = time.monotonic()
+        """Každý stažený soubor hlásit jen jednou – i po restartu Antiviru (seznam se ukládá).
+
+        Zápis vyvolá více událostí a staré soubory ve Stažených se znovu kontrolují, kdykoli je
+        jiný program jen přečte nebo změní jejich atributy."""
+        now = time.time()
         with self._lock:
-            if len(self._downloads_seen) > 2000:
-                self._downloads_seen = {k: v for k, v in self._downloads_seen.items() if now - v < 3600}
-            if now - self._downloads_seen.get(sha256, -1e9) < 3600:
+            seen = self._load_downloads_seen()
+            if now - seen.get(sha256, -1e12) < DOWNLOAD_REPEAT:
                 return False
-            self._downloads_seen[sha256] = now
+            seen[sha256] = now
+            if len(seen) > DOWNLOAD_SEEN_MAX:
+                keep = sorted(seen.items(), key=lambda kv: kv[1])[-DOWNLOAD_SEEN_MAX // 2:]
+                self._downloads_seen = seen = dict(keep)
+            self._save_downloads_seen(seen)
             return True
+
+    def _downloads_seen_path(self):
+        return data_dir() / DOWNLOAD_SEEN_FILE
+
+    def _load_downloads_seen(self) -> dict[str, float]:
+        if self._downloads_seen is None:
+            try:
+                data = json.loads(self._downloads_seen_path().read_text(encoding="utf-8"))
+                self._downloads_seen = {str(k): float(v) for k, v in data.items()} if isinstance(data, dict) else {}
+            except (OSError, ValueError, TypeError, AttributeError):
+                self._downloads_seen = {}
+        return self._downloads_seen
+
+    def _save_downloads_seen(self, seen: dict[str, float]) -> None:
+        path = self._downloads_seen_path()
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(seen), encoding="utf-8")
+            os.replace(tmp, path)
+        except OSError as exc:
+            log.debug("Seznam ohlášených stažených souborů nelze uložit: %s", exc)
 
     def _emit(self, event: RealtimeEvent) -> None:
         if self.on_event:

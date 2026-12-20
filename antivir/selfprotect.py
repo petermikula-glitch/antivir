@@ -20,6 +20,7 @@ import time
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+from . import __version__
 from .config import IS_WINDOWS, data_dir
 
 log = logging.getLogger(__name__)
@@ -76,12 +77,17 @@ class Session:
         prev = self.read()
         if not prev or prev.get("end"):
             return None
+        if prev.get("version") != __version__:
+            # Předchozí běh byla jiná verze: ukončil ji instalátor aktualizace (zavírá i Antivir,
+            # který se mezitím znovu spustil), nejde o útok.
+            return None
         same_boot = abs(float(prev.get("boot") or 0) - self._boot()) < 5
         same_logon = abs(float(prev.get("logon") or 0) - self._logon()) < 5
         return prev if same_boot and same_logon else None
 
     def start(self) -> None:
-        self._write({"start": self._clock(), "pid": os.getpid(), "boot": self._boot(), "logon": self._logon()})
+        self._write({"start": self._clock(), "pid": os.getpid(), "boot": self._boot(), "logon": self._logon(),
+                     "version": __version__})
 
     def end(self, reason: str) -> None:
         """reason: user (uživatel ukončil), update (instalace aktualizace), session (odhlášení/vypnutí)."""
