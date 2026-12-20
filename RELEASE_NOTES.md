@@ -1,3 +1,11 @@
+## Antivir 2.0.9
+
+Méně planých poplachů při úplném skenu:
+
+- **Méně spolehlivá komunitní pravidla YARA** (automaticky generovaná pravidla Malpedie „…_Auto“, pravidla sandboxu CAPE a obecné indikátory „SUSP“, např. obfuskátor .NET Reactor) se u **platně podepsaných programů** a u souborů v **Program Files a systémových složkách Windows** už nehlásí. Hlásila se např. u ovladačů NVIDIA, doplňků Lenovo Vantage, programu Javelin3, knihovny Luminar Neo nebo ovladače čtečky otisků prstů. Spolehlivá pravidla, signatury, heuristika a Defender platí dál všude.
+- **Zranitelné ovladače v záloze součástí Windows** (`C:\Windows\WinSxS`) se nehlásí. Windows je odtud nenačítá, smazat je nelze a chrání před nimi seznam blokovaných ovladačů Microsoftu.
+- **Stránky HTML v balíčcích pro vývojáře** (`node_modules`, `npm-cache`, `site-packages`…) se nekontrolují jako podvodné stránky. Jsou to součásti nástrojů, ne podvodné e-maily.
+
 ## Antivir 2.0.8
 
 - **Po aktualizaci už Antivir nehlásí „byl neočekávaně ukončen“.** Instalátor nové verze zavírá i starou verzi Antiviru, která se mezitím znovu spustila. Antivir to bral jako možný útok malwaru. Teď pozná, že předchozí běh byla jiná verze, a nic nehlásí.

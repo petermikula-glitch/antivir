@@ -204,7 +204,18 @@ def check_html(doc: _Doc) -> list[str]:
     return []
 
 
+_PACKAGE_DIRS = ("node_modules", "npm-cache", ".npm", "site-packages", ".cargo", "pnpm-store", ".yarn")
+
+
+def in_package_cache(path: str) -> bool:
+    """Soubory balíčků pro vývojáře (npm, pip…): nástroje a jejich testovací stránky, ne podvodné e-maily."""
+    parts = {p.lower() for p in re.split(r"[\\/]", path)}
+    return any(d in parts for d in _PACKAGE_DIRS)
+
+
 def check_phishing(path: str, data: bytes) -> list[Finding]:
+    if in_package_cache(path):
+        return []
     kind = kind_of(path, data)
     if kind is None:
         return []
