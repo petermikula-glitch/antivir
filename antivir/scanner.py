@@ -152,6 +152,37 @@ def in_program_files(path: str) -> bool:
     return any(p.startswith(d) for d in program_files_dirs())
 
 
+def system_dirs() -> list[str]:
+    root = os.environ.get("SystemRoot") or os.environ.get("windir")
+    if not root:
+        return []
+    return [os.path.normcase(os.path.abspath(os.path.join(root, d))) + os.sep
+            for d in ("System32", "SysWOW64", "WinSxS")]
+
+
+def in_admin_only_dir(path: str) -> bool:
+    """Program Files a systémové složky Windows – zapisovat do nich smí jen správce nebo instalátor."""
+    p = os.path.normcase(os.path.abspath(path))
+    return any(p.startswith(d) for d in program_files_dirs() + system_dirs())
+
+
+def in_component_store(path: str) -> bool:
+    """C:\\Windows\\WinSxS – záložní kopie součástí Windows; ovladače se odtud nenačítají."""
+    p = os.path.normcase(os.path.abspath(path))
+    return any(p.startswith(d) for d in system_dirs() if d.rstrip(os.sep).lower().endswith("winsxs"))
+
+
+def low_confidence(finding: Finding) -> bool:
+    """Komunitní pravidla YARA s častými planými poplachy na běžných programech:
+    automaticky generovaná pravidla Malpedie (*_Auto), pravidla sandboxu CAPE (určená pro rozbalený
+    malware v paměti, ne pro soubory na disku) a obecné indikátory (SUSP – např. obfuskátor .NET Reactor,
+    kterým chrání své programy i legitimní firmy)."""
+    if finding.engine != "yara" or finding.severity != SUSPICIOUS:
+        return False
+    rule = finding.name.split(" – ", 1)[0].upper()
+    return (rule.startswith("MALPEDIA_") and rule.endswith("_AUTO")) or rule.startswith("CAPE_") or "SUSP" in rule
+
+
 def _verdict(findings: list[Finding]) -> str:
     if any(f.severity == MALWARE for f in findings):
         return MALWARE
@@ -194,6 +225,21 @@ class Scanner:
         if info and info[0] == "Valid" and any(t.lower() in (info[1] or "").lower() for t in TRUSTED_SIGNERS):
             return info[1]
         return None
+
+    def valid_signer(self, path: str) -> str | None:
+        """Vydavatel platného podpisu (kterékoli firmy), jinak None."""
+        if not self.settings.get("trust_microsoft_signed"):
+            return None
+        checker = self._signature_checker
+        if checker is None:
+            if not IS_WINDOWS:
+                return None
+            from .winutil import get_signatures as checker
+        try:
+            info = checker([path]).get(os.path.normcase(os.path.abspath(path)))
+        except Exception:
+            return None
+        return (info[1] or "?") if info and info[0] == "Valid" else None
 
     # ------------------------------------------------------------------ obsah
     def _scan_bytes(self, display_path: str, data: bytes) -> tuple[list[Finding], str]:
@@ -282,6 +328,20 @@ class Scanner:
             log.info("Podezření u %s zrušeno – doplněk v Program Files (%s)", path,
                      "; ".join(str(f) for f in findings))
             return ScanResult(path, CLEAN, [], sha256=sha)
+        if findings and all(f.engine == "ovladače" and f.severity == SUSPICIOUS for f in findings) \
+                and in_component_store(path):
+            # Zranitelný ovladač jen v záložním úložišti součástí Windows: nenačítá se, smazat ho nelze
+            # a hlídá ho seznam blokovaných ovladačů Microsoftu.
+            log.info("Nález u %s vynechán – záloha součástí Windows (%s)", path,
+                     "; ".join(str(f) for f in findings))
+            return ScanResult(path, CLEAN, [], sha256=sha)
+        if verdict == SUSPICIOUS and all(low_confidence(f) for f in findings):
+            # Méně spolehlivá komunitní pravidla: u podepsaného programu nebo souboru, který mohl zapsat
+            # jen správce (instalátor), je nález téměř jistě omyl.
+            why = "složka jen pro správce" if in_admin_only_dir(path) else self.valid_signer(path)
+            if why:
+                log.info("Podezření u %s zrušeno – %s (%s)", path, why, "; ".join(str(f) for f in findings))
+                return ScanResult(path, CLEAN, [], sha256=sha)
         if verdict == SUSPICIOUS and not any(f.engine in ("signatura", "ovladače") for f in findings):
             # (Zranitelné ovladače bývají platně podepsané i Microsoftem – podpis je neomlouvá.)
             # Podezření z heuristiky/YARA u souboru platně podepsaného Microsoftem je téměř jistě omyl.
