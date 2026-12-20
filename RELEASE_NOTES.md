@@ -1,3 +1,8 @@
+## Antivir 2.0.8
+
+- **Po aktualizaci už Antivir nehlásí „byl neočekávaně ukončen“.** Instalátor nové verze zavírá i starou verzi Antiviru, která se mezitím znovu spustila. Antivir to bral jako možný útok malwaru. Teď pozná, že předchozí běh byla jiná verze, a nic nehlásí.
+- **Stažené soubory se hlásí jen jednou, i po restartu.** Staré soubory ve Stažených (např. dříve stažené archivy) se znovu kontrolují, kdykoli s nimi jiný program pracuje, a Antivir je po každém spuštění hlásil v historii znovu („neznámý nepodepsaný program“). Seznam ohlášených souborů si teď pamatuje 30 dní.
+
 ## Antivir 2.0.7
 
 - **Microsoft Defender už nehlásí pravidla YARA Forge jako trojana.** Antivir ukládal stažená pravidla YARA Forge jako čitelný text (`%LOCALAPPDATA%\Antivir\rules_forge\yara-forge-core.yar`). Pravidla obsahují úryvky skutečného škodlivého kódu, podle kterých malware poznávají, a Defender proto soubor označil jako „Trojan:Script/Wacatac.B!ml“ a dal ho do karantény. Byl to planý poplach. Pravidla i jejich zkompilovaná mezipaměť se teď ukládají jen komprimované, ověřují se v paměti a starý textový soubor se při spuštění převede.
